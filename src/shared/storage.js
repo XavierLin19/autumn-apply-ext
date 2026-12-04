@@ -251,19 +251,48 @@
     });
   }
 
+  function normalizeProfile(p) {
+    if (!WB.emptyProfile) return p;
+    var base = WB.emptyProfile(p.id, p.label || p.id);
+    var out = Object.assign({}, base, p);
+    out.basics = Object.assign({}, base.basics, p.basics || {});
+    out.skills = Object.assign({}, base.skills, p.skills || {});
+    var blanks = {
+      education: WB.blankEducation,
+      campus: WB.blankCampus,
+      internships: WB.blankInternship,
+      projects: WB.blankProject,
+      awards: WB.blankAward,
+      family: WB.blankFamily
+    };
+    Object.keys(blanks).forEach(function (g) {
+      if (Array.isArray(p[g])) {
+        out[g] = p[g].map(function (item) {
+          return Object.assign({}, blanks[g](), item || {});
+        });
+      }
+    });
+    return out;
+  }
+
   function importAll(data) {
     if (!data || !Array.isArray(data.profiles) || !data.profiles.length) {
       return Promise.reject(new Error('文件格式不正确：缺少 profiles 数组'));
     }
     var payload = {};
+    var valid = [];
     data.profiles.forEach(function (p) {
       if (!p || !p.id) return;
-      payload[K.profile(p.id)] = p;
+      var np = normalizeProfile(p);
+      payload[K.profile(np.id)] = np;
+      valid.push(np);
     });
+    if (!valid.length) {
+      return Promise.reject(new Error('文件格式不正确：没有有效档案'));
+    }
     var index = {
-      list: data.profiles.filter(function (p) { return p && p.id; })
-        .map(function (p) { return { id: p.id, label: p.label || p.id }; }),
-      active: data.active || (data.profiles[0] && data.profiles[0].id) || ''
+      list: valid.map(function (p) { return { id: p.id, label: p.label || p.id }; }),
+      active: data.active || valid[0].id
     };
     payload[K.profiles] = index;
     return set(payload).then(function () { return index; });

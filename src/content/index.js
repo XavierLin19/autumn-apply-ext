@@ -8,7 +8,8 @@
     fields: [],
     profile: null,
     settings: null,
-    memory: {}
+    memory: {},
+    undoStack: []
   };
 
   function isTopFrame() {
@@ -103,7 +104,12 @@
           known: {
             name: (profile.basics || {}).name || '',
             phone: (profile.basics || {}).phone || '',
-            email: (profile.basics || {}).email || ''
+            email: (profile.basics || {}).email || '',
+            wechat: (profile.basics || {}).wechat || '',
+            address: (profile.basics || {}).address || '',
+            emergencyName: (profile.basics || {}).emergencyName || '',
+            emergencyPhone: (profile.basics || {}).emergencyPhone || '',
+            familyPhones: (profile.family || []).map(function (m) { return m && m.phone; }).filter(Boolean)
           }
         }
       }, function (r) {
@@ -165,6 +171,7 @@
     var exp = await WB.filler.expandRows(fields, state.profile, expandOpts);
     if (exp.added > 0) fields = doScan(); // DOM 变了，重新扫描匹配
 
+    var preSnap = {};
     var results = [];
     for (var i = 0; i < fields.length; i++) {
       var f = fields[i];
@@ -178,6 +185,7 @@
           continue;
         }
       }
+      preSnap[f.id] = WB.filler.captureSnapshot([f])[0];
       // 带上该站这个字段记住过的选项文本（档案值没变才生效）
       var memRec = (state.memory || {})[f.fingerprint] || {};
       var forValue = String(WB.filler.resolveValue(state.profile, f.match && f.match.path, f.occurrence) || '');
@@ -191,6 +199,15 @@
     try {
       aiApplied = await aiMapValues(fields, results, state.profile);
     } catch (e) { aiApplied = 0; }
+
+    var undoItems = [];
+    results.forEach(function (r) {
+      if (r.ok && preSnap[r.id]) undoItems.push(preSnap[r.id]);
+    });
+    if (undoItems.length) {
+      state.undoStack.push(undoItems);
+      if (state.undoStack.length > 5) state.undoStack.shift();
+    }
 
     WB.overlay.apply(fields, results);
 
@@ -270,6 +287,7 @@
           if (state.fields[i].id === message.id) { target = state.fields[i]; break; }
         }
         if (!target) return { ok: false, error: '字段已失效，请重新扫描' };
+        var preOne = WB.filler.captureSnapshot([target]);
         var memRec = (state.memory || {})[target.fingerprint] || {};
         var forValue = String(WB.filler.resolveValue(state.profile, target.match && target.match.path, target.occurrence) || '');
         var remembered = (memRec.option && String(memRec.optValue || '') === forValue) ? memRec.option : '';
@@ -278,6 +296,10 @@
           rememberedOption: remembered,
           rememberedFor: forValue
         });
+        if (r.ok && preOne.length) {
+          state.undoStack.push(preOne);
+          if (state.undoStack.length > 5) state.undoStack.shift();
+        }
         if (r.ok && target.match && target.match.path) {
           target.match.status = 'auto';
           target.match.source = 'memory';
@@ -451,6 +473,24 @@
       WB.storage.memorize(location.host, message.fingerprint, message.path, message.sectionGroup)
         .then(function () { sendResponse({ ok: true }); })
         .catch(function (err) { sendResponse({ ok: false, error: err && err.message }); });
+      return;
+    }
+
+    if (type === 'WB_UNDO') {
+      var snap = state.undoStack.pop();
+      if (!snap || !snap.length) {
+        sendResponse({ ok: false, error: '当前页面没有可撤销的填充记录' });
+        return;
+      }
+      var undoRes = WB.filler.restoreSnapshot(snap);
+      WB.overlay.clear();
+      WB.overlay.markPending(state.fields);
+      sendResponse({
+        ok: true,
+        restored: undoRes.restored,
+        skipped: undoRes.skipped,
+        remaining: state.undoStack.length
+      });
       return;
     }
 

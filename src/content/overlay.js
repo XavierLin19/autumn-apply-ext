@@ -11,20 +11,54 @@
     skip: '#888780'
   };
 
+  // 记录被标色元素的原始行内样式，支持跨 Shadow DOM 精确还原与清理
+  var marked = [];
+
+  function findEntry(el) {
+    for (var i = 0; i < marked.length; i++) {
+      if (marked[i].el === el) return marked[i];
+    }
+    return null;
+  }
+
   function mark(el, kind) {
     if (!el || !el.style) return;
-    el.setAttribute(MARK, kind);
+    if (!findEntry(el)) {
+      marked.push({
+        el: el,
+        outline: el.style.outline || '',
+        outlineOffset: el.style.outlineOffset || '',
+        transition: el.style.transition || ''
+      });
+    }
+    el.setAttribute && el.setAttribute(MARK, kind);
     el.style.outline = '2px solid ' + (COLORS[kind] || COLORS.skip);
     el.style.outlineOffset = '1px';
     el.style.transition = 'outline-color .2s';
   }
 
   function clear() {
-    var nodes = document.querySelectorAll('[' + MARK + ']');
-    for (var i = 0; i < nodes.length; i++) {
-      nodes[i].removeAttribute(MARK);
-      nodes[i].style.outline = '';
-      nodes[i].style.outlineOffset = '';
+    marked.forEach(function (rec) {
+      var el = rec.el;
+      if (!el) return;
+      el.removeAttribute && el.removeAttribute(MARK);
+      if (el.style) {
+        el.style.outline = rec.outline;
+        el.style.outlineOffset = rec.outlineOffset;
+        el.style.transition = rec.transition;
+      }
+    });
+    marked = [];
+
+    if (typeof document !== 'undefined' && document.querySelectorAll) {
+      var nodes = document.querySelectorAll('[' + MARK + ']');
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].removeAttribute(MARK);
+        if (nodes[i].style) {
+          nodes[i].style.outline = '';
+          nodes[i].style.outlineOffset = '';
+        }
+      }
     }
   }
 

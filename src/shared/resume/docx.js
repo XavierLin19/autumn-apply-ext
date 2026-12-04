@@ -117,7 +117,8 @@
         return Promise.reject(new Error('不支持旧版 .doc（二进制格式），请用 Word 另存为 .docx，或改用截图识别'));
       }
       if (/\.pdf$/.test(name)) {
-        return Promise.reject(new Error('PDF 暂不支持本地解析（需引入 pdf.js）。请改用「截图识别」或「粘贴文本」'));
+        if (typeof resume.readPdf === 'function') return resume.readPdf(buf);
+        return Promise.reject(new Error('PDF 解析模块未加载，请改用「截图识别」或「粘贴文本」'));
       }
       return readPlain(buf);
     });

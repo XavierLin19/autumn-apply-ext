@@ -1,0 +1,10 @@
+{
+  "name": "autumn-apply-ext",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome MV3 extension for campus recruitment form autofill with local-first storage, resume import, and optional AI assistance",
+  "scripts": {
+    "test": "node tests/run-all.js"
+  },
+  "license": "MIT"
+}

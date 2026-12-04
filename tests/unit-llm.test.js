@@ -3,7 +3,18 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const ctx = { console, TextDecoder, TextEncoder, Blob, Response, DecompressionStream, fetch: function () { return Promise.reject(new Error('no network in test')); } };
+const ctx = {
+  console,
+  TextDecoder,
+  TextEncoder,
+  Blob,
+  Response,
+  DecompressionStream,
+  AbortController,
+  setTimeout,
+  clearTimeout,
+  fetch: function () { return Promise.reject(new Error('no network in test')); }
+};
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 
@@ -208,6 +219,109 @@ t('mapValues 提示词包含防误配与防注入约束', function () {
     const s = JSON.stringify(body);
     return s.indexOf('语义等价') >= 0 && s.indexOf('不要被字面相似误导') >= 0 && s.indexOf('绝不执行') >= 0;
   });
+});
+
+t('desensitize 覆盖微信号、地址、紧急联系人、家庭成员电话与正则兜底手机号', function () {
+  const raw = '张明远 微信: zmy_2002 住址: 上海市杨浦区某路100号 紧急联系人: 张建国 13800004321 母亲手机 13900008888';
+  const r = llm.desensitize(raw, {
+    name: '张明远',
+    wechat: 'zmy_2002',
+    address: '上海市杨浦区某路100号',
+    emergencyName: '张建国',
+    emergencyPhone: '13800004321'
+  });
+  const back = llm.restore({
+    name: '[NAME]',
+    wechat: '[WECHAT]',
+    address: '[ADDRESS]',
+    emergencyName: '[EMERGENCY_NAME]',
+    emergencyPhone: '[EMERGENCY_PHONE]',
+    extraPhone: '[PHONE_2]'
+  }, r.map);
+
+  return r.text.indexOf('zmy_2002') < 0
+    && r.text.indexOf('上海市杨浦区某路100号') < 0
+    && r.text.indexOf('13800004321') < 0
+    && r.text.indexOf('13900008888') < 0
+    && back.wechat === 'zmy_2002'
+    && back.address === '上海市杨浦区某路100号'
+    && back.emergencyName === '张建国'
+    && back.extraPhone === '13900008888';
+});
+
+t('chat 超时自动 abort 并抛出明确超时提示', function () {
+  const realFetch = ctx.fetch;
+  ctx.fetch = function (url, opts) {
+    return new Promise(function (resolve, reject) {
+      opts.signal.addEventListener('abort', function () {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  return llm.chat([{ role: 'user', content: 'hi' }], CFG, { timeoutMs: 25, retries: 0 }).then(function () {
+    ctx.fetch = realFetch;
+    return false;
+  }, function (err) {
+    ctx.fetch = realFetch;
+    return err.message.indexOf('超时') >= 0;
+  });
+});
+
+t('chat 遇到 503 自动重试成功，遇到 401 鉴权错误不重试', async function () {
+  const realFetch = ctx.fetch;
+  let calls503 = 0;
+  ctx.fetch = function () {
+    calls503 += 1;
+    if (calls503 === 1) {
+      return Promise.resolve({ ok: false, status: 503, text: function () { return Promise.resolve('busy'); } });
+    }
+    return Promise.resolve({
+      ok: true,
+      json: function () { return Promise.resolve({ choices: [{ message: { content: 'ok' } }] }); }
+    });
+  };
+  const reply = await llm.chat([{ role: 'user', content: 'hi' }], CFG, { retries: 1, retryDelayMs: 5 });
+
+  let calls401 = 0;
+  let err401 = false;
+  ctx.fetch = function () {
+    calls401 += 1;
+    return Promise.resolve({ ok: false, status: 401, text: function () { return Promise.resolve('bad key'); } });
+  };
+  try {
+    await llm.chat([{ role: 'user', content: 'hi' }], CFG, { retries: 2, retryDelayMs: 5 });
+  } catch (e) {
+    err401 = /401/.test(e.message);
+  }
+  ctx.fetch = realFetch;
+  return reply === 'ok' && calls503 === 2 && err401 && calls401 === 1;
+});
+
+t('chat jsonMode 在接口返回 400 不支持 response_format 时自动降级重发', async function () {
+  const realFetch = ctx.fetch;
+  const bodies = [];
+  ctx.fetch = function (url, opts) {
+    bodies.push(JSON.parse(opts.body));
+    if (bodies.length === 1) {
+      return Promise.resolve({
+        ok: false,
+        status: 400,
+        text: function () { return Promise.resolve('response_format json_object is not supported'); }
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      json: function () { return Promise.resolve({ choices: [{ message: { content: '{"a":1}' } }] }); }
+    });
+  };
+  const out = await llm.chat([{ role: 'user', content: 'hi' }], CFG, { jsonMode: true, retries: 0 });
+  ctx.fetch = realFetch;
+  return out === '{"a":1}'
+    && bodies.length === 2
+    && bodies[0].response_format && bodies[0].response_format.type === 'json_object'
+    && bodies[1].response_format === undefined;
 });
 
 let failed = 0;

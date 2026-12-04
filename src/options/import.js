@@ -71,12 +71,31 @@
     };
   }
 
+  function ensureApiPermission(baseUrl) {
+    if (!baseUrl || typeof chrome === 'undefined' || !chrome.permissions || !chrome.permissions.request) {
+      return Promise.resolve(true);
+    }
+    try {
+      var origin = new URL(baseUrl).origin + '/*';
+      return new Promise(function (resolve) {
+        chrome.permissions.request({ origins: [origin] }, function (granted) {
+          resolve(!!granted);
+        });
+      });
+    } catch (e) {
+      return Promise.resolve(false);
+    }
+  }
+
   function saveConfig() {
     var form = readForm();
     if (form.aiEnabled && !form.apiKey) {
       hint('已选择开启 AI，但还没有填 API Key，保存后将无法调用。', 'warn');
     }
-    return WB.resume.llm.saveConfig(form).then(function () {
+    var permJob = form.aiEnabled && form.baseUrl ? ensureApiPermission(form.baseUrl) : Promise.resolve(true);
+    return permJob.then(function () {
+      return WB.resume.llm.saveConfig(form);
+    }).then(function () {
       return loadConfig();
     }).then(function () {
       $('cfgHint').textContent = '已保存';
@@ -105,7 +124,10 @@
     $('cfgHint').textContent = '正在测试连接…';
     $('btnTestConn').disabled = true;
 
-    return WB.resume.llm.testChat(Object.assign({}, state.cfg, cfg)).then(function (r1) {
+    return ensureApiPermission(cfg.baseUrl).then(function (granted) {
+      if (!granted) throw new Error('未授予该接口域名的网络访问权限');
+      return WB.resume.llm.testChat(Object.assign({}, state.cfg, cfg));
+    }).then(function (r1) {
       var line = '文本模型连通：' + r1.model + '，' + r1.latency + 'ms';
       if (!cfg.aiEnabled) {
         $('cfgHint').textContent = line + '（当前未开启 AI，仅测试）';
@@ -172,7 +194,8 @@
 
   function markAllInferred(draft) {
     ['name', 'phone', 'email', 'wechat', 'politicalStatus', 'hukou', 'city', 'address', 'selfEvaluation',
-     'height', 'weight', 'nation', 'birthPlace', 'health', 'maritalStatus', 'emergencyName', 'emergencyPhone'].forEach(function (k) {
+     'height', 'weight', 'nation', 'birthPlace', 'health', 'maritalStatus', 'emergencyName', 'emergencyPhone',
+     'gradYear', 'expectRole', 'expectCity', 'expectSalary', 'availableDate', 'portfolio'].forEach(function (k) {
       if (draft.basics[k]) draft._meta.inferred['basics.' + k] = true;
     });
     ['education', 'campus', 'internships', 'projects', 'awards', 'family'].forEach(function (g) {
@@ -203,7 +226,16 @@
     step(2);
 
     var ruleDraft = WB.resume.rules.buildDraft(text);
-    var known = { name: ruleDraft.basics.name, phone: ruleDraft.basics.phone, email: ruleDraft.basics.email };
+    var known = {
+      name: ruleDraft.basics.name,
+      phone: ruleDraft.basics.phone,
+      email: ruleDraft.basics.email,
+      wechat: ruleDraft.basics.wechat,
+      address: ruleDraft.basics.address,
+      emergencyName: ruleDraft.basics.emergencyName,
+      emergencyPhone: ruleDraft.basics.emergencyPhone,
+      familyPhones: (ruleDraft.family || []).map(function (f) { return f && f.phone; }).filter(Boolean)
+    };
 
     function done(draft, usedAi) {
       if (usedAi) markAllInferred(draft);

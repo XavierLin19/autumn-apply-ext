@@ -37,37 +37,72 @@
     '2. 绝不编造内容。原文没有的字段一律留空字符串 ""。',
     '3. 时间统一为 YYYY-MM；"至今/现在/present" 对应空字符串 ""。',
     '4. 描述类字段保留原文要点，不要扩写、不要美化、不要添加原文没有的成果数字。',
-    '5. 原文中 [NAME] [PHONE] [EMAIL] 是占位符，请原样保留。',
+    '5. 原文中 [NAME] [PHONE] [EMAIL] [WECHAT] [ADDRESS] 等方括号占位符请原样保留。',
     '输出结构：'
   ].join('\n') + '\n' + JSON_SHAPE;
 
   /* ---------- PII 脱敏 / 还原 ---------- */
 
   function desensitize(text, known) {
+    known = known || {};
     var out = String(text || '');
     var map = [];
+    var seenVal = {};
+
     function swap(value, token) {
-      if (!value) return;
-      var idx = out.indexOf(value);
-      if (idx >= 0) {
-        out = out.split(value).join(token);
-        map.push({ token: token, value: value });
+      var v = String(value || '').trim();
+      if (!v || seenVal[v]) return;
+      if (out.indexOf(v) >= 0) {
+        out = out.split(v).join(token);
+        map.push({ token: token, value: v });
+        seenVal[v] = 1;
       }
     }
-    if (known.email) swap(known.email, '[EMAIL]');
-    if (known.phone) swap(known.phone, '[PHONE]');
-    if (known.name) swap(known.name, '[NAME]');
+
+    // 先替换长字段/专属字段，避免短人名等误伤长字符串
+    swap(known.address, '[ADDRESS]');
+    swap(known.email, '[EMAIL]');
+    swap(known.emergencyPhone, '[EMERGENCY_PHONE]');
+    swap(known.phone, '[PHONE]');
+    swap(known.wechat, '[WECHAT]');
+    swap(known.emergencyName, '[EMERGENCY_NAME]');
+    swap(known.name, '[NAME]');
+
+    if (Array.isArray(known.familyPhones)) {
+      known.familyPhones.forEach(function (fp, idx) {
+        swap(fp, '[FAMILY_PHONE_' + (idx + 1) + ']');
+      });
+    }
+
+    // 正则兜底扫出未在 known 中列出的其余手机号与邮箱
+    var extraPhoneIdx = 2;
+    out = out.replace(/(^|[^\d])(1[3-9]\d{9})(?=[^\d]|$)/g, function (full, prefix, num) {
+      var tok = '[PHONE_' + (extraPhoneIdx++) + ']';
+      map.push({ token: tok, value: num });
+      return prefix + tok;
+    });
+
+    var extraEmailIdx = 2;
+    out = out.replace(/([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g, function (mail) {
+      var tok = '[EMAIL_' + (extraEmailIdx++) + ']';
+      map.push({ token: tok, value: mail });
+      return tok;
+    });
+
     return { text: out, map: map };
   }
 
   function restore(obj, map) {
     if (!map || !map.length) return obj;
     var json = JSON.stringify(obj);
-    map.forEach(function (m) { json = json.split(m.token).join(m.value); });
+    map.forEach(function (m) {
+      var safeVal = JSON.stringify(String(m.value)).slice(1, -1);
+      json = json.split(m.token).join(safeVal);
+    });
     try { return JSON.parse(json); } catch (e) { return obj; }
   }
 
-  /* ---------- 接口调用 ---------- */
+  /* ---------- 接口调用（超时 / 重试 / JSON 模式降级） ---------- */
 
   function endpoint(baseUrl) {
     var b = String(baseUrl || '').trim().replace(/\/+$/, '');
@@ -77,33 +112,94 @@
     return b + '/chat/completions';
   }
 
+  function delay(ms) {
+    return new Promise(function (r) { setTimeout(r, ms); });
+  }
+
   function chat(messages, cfg, extra) {
     if (!cfg.apiKey) return Promise.reject(new Error('未配置 API Key'));
-    var body = {
+    extra = extra || {};
+
+    var timeoutMs = typeof extra.timeoutMs === 'number' ? extra.timeoutMs : 30000;
+    var retries = typeof extra.retries === 'number' ? extra.retries : 1;
+    var retryDelayMs = typeof extra.retryDelayMs === 'number' ? extra.retryDelayMs : 400;
+    var jsonMode = !!extra.jsonMode;
+
+    var baseBody = {
       model: cfg.model,
       messages: messages,
       temperature: 0.1
     };
-    Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
-    return fetch(endpoint(cfg.baseUrl), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + cfg.apiKey
-      },
-      body: JSON.stringify(body)
-    }).then(function (r) {
-      if (!r.ok) {
-        return r.text().then(function (t) {
-          throw new Error('接口返回 ' + r.status + '：' + t.slice(0, 200));
-        });
-      }
-      return r.json();
-    }).then(function (data) {
-      var content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      if (!content) throw new Error('接口返回内容为空');
-      return String(content);
+    Object.keys(extra).forEach(function (k) {
+      if (k === 'timeoutMs' || k === 'retries' || k === 'retryDelayMs' || k === 'jsonMode') return;
+      baseBody[k] = extra[k];
     });
+
+    function sendOnce(useJsonMode) {
+      var reqBody = Object.assign({}, baseBody);
+      if (useJsonMode && !reqBody.response_format) {
+        reqBody.response_format = { type: 'json_object' };
+      }
+
+      var ctrl = (typeof AbortController !== 'undefined' && timeoutMs > 0) ? new AbortController() : null;
+      var timedOut = false;
+      var timer = ctrl ? setTimeout(function () {
+        timedOut = true;
+        ctrl.abort();
+      }, timeoutMs) : null;
+
+      var fetchOpts = {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + cfg.apiKey
+        },
+        body: JSON.stringify(reqBody)
+      };
+      if (ctrl) fetchOpts.signal = ctrl.signal;
+
+      return fetch(endpoint(cfg.baseUrl), fetchOpts).then(function (r) {
+        if (timer) clearTimeout(timer);
+        if (!r.ok) {
+          return r.text().then(function (t) {
+            if (useJsonMode && r.status === 400 && /response_format|json_object|unsupported|invalid/i.test(t || '')) {
+              return sendOnce(false);
+            }
+            var err = new Error('接口返回 ' + r.status + '：' + t.slice(0, 200));
+            err.status = r.status;
+            err.retryable = (r.status === 429 || r.status >= 500);
+            throw err;
+          });
+        }
+        return r.json().then(function (data) {
+          var content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+          if (!content) throw new Error('接口返回内容为空');
+          return String(content);
+        });
+      }, function (err) {
+        if (timer) clearTimeout(timer);
+        if (timedOut || (err && err.name === 'AbortError')) {
+          var te = new Error('接口请求超时（请检查网络或模型响应速度）');
+          te.retryable = true;
+          throw te;
+        }
+        if (err && err.retryable === undefined) err.retryable = true;
+        throw err;
+      });
+    }
+
+    function attempt(left, usedDelay) {
+      return sendOnce(jsonMode).catch(function (err) {
+        if (left > 0 && err && err.retryable !== false) {
+          return delay(usedDelay).then(function () {
+            return attempt(left - 1, usedDelay * 2);
+          });
+        }
+        throw err;
+      });
+    }
+
+    return attempt(retries, retryDelayMs);
   }
 
   /** 连接测试：发一条最小请求，返回耗时与模型回复 */
@@ -184,7 +280,7 @@
     return chat([
       { role: 'system', content: SYSTEM },
       { role: 'user', content: '简历原文：\n' + payload.text }
-    ], cfg).then(function (content) {
+    ], cfg, { jsonMode: true }).then(function (content) {
       var obj = parseJsonSafe(content);
       return normalizeDraft(restore(obj, payload.map), 'llm');
     });
@@ -199,7 +295,7 @@
         { type: 'text', text: SYSTEM + '\n\n请识别这张简历截图并输出同样的 JSON。' },
         { type: 'image_url', image_url: { url: 'data:' + (mimeType || 'image/png') + ';base64,' + base64 } }
       ]
-    }], visionCfg).then(function (content) {
+    }], visionCfg, { timeoutMs: 60000 }).then(function (content) {
       var obj = parseJsonSafe(content);
       // 截图路径未做脱敏，无需回填
       return normalizeDraft(obj, 'vision');
@@ -231,7 +327,7 @@
       JSON.stringify(payload.fields)
     ].join('\n');
 
-    return chat([{ role: 'user', content: prompt }], cfg, { temperature: 0 }).then(function (content) {
+    return chat([{ role: 'user', content: prompt }], cfg, { temperature: 0, jsonMode: true }).then(function (content) {
       return parseJsonSafe(content);
     });
   }
@@ -278,7 +374,7 @@
       JSON.stringify(safe)
     ].join('\n');
 
-    return chat([{ role: 'user', content: prompt }], cfg, { temperature: 0 }).then(function (content) {
+    return chat([{ role: 'user', content: prompt }], cfg, { temperature: 0, jsonMode: true }).then(function (content) {
       var obj = parseJsonSafe(content) || {};
       var out = {};
       Object.keys(obj).forEach(function (k) {

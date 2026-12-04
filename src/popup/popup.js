@@ -10,7 +10,8 @@
     index: null,
     activeId: '',
     host: '',
-    busy: false
+    busy: false,
+    undoHistory: []
   };
 
   /* ---------- 工具 ---------- */
@@ -311,6 +312,7 @@
     renderProfileSelect();
     renderStats();
     renderList();
+    if ($('btnUndo')) $('btnUndo').disabled = state.busy || !state.undoHistory.length;
   }
 
   /* ---------- 行为层 ---------- */
@@ -398,6 +400,16 @@
       state.fields = merged.fields;
       state.results = {};
       merged.results.forEach(function (r) { state.results[r.id] = r; });
+      var filledFrames = [];
+      framePayloads.forEach(function (fp) {
+        if ((fp.payload && fp.payload.results || []).some(function (r) { return r.ok; })) {
+          filledFrames.push(fp.frameId);
+        }
+      });
+      if (filledFrames.length) {
+        state.undoHistory.push(filledFrames);
+        if (state.undoHistory.length > 5) state.undoHistory.shift();
+      }
       refreshAll();
       var okCount = merged.results.filter(function (r) { return r.ok; }).length;
       var pendingCount = merged.results.filter(function (r) { return r.pending; }).length;
@@ -455,6 +467,10 @@
       if (res && res.result) {
         var tagged = Object.assign({}, res.result, { frameId: t.frameId, rawId: t.rawId, id: id });
         state.results[id] = tagged;
+        if (tagged.ok) {
+          state.undoHistory.push([t.frameId]);
+          if (state.undoHistory.length > 5) state.undoHistory.shift();
+        }
         refreshAll();
         if (tagged.ok) setHint('已填入并记住该字段映射。');
         else setHint(tagged.reason || '填充未成功', 'warn');
@@ -553,6 +569,27 @@
 
     $('btnEdit').addEventListener('click', function () {
       if (chrome.runtime.openOptionsPage) chrome.runtime.openOptionsPage();
+    });
+
+    $('btnUndo').addEventListener('click', function () {
+      if (state.busy || !state.undoHistory.length) return;
+      var fids = state.undoHistory.pop();
+      setBusy(true);
+      withTab().then(function (tab) {
+        return Promise.all(fids.map(function (fid) {
+          return sendFrame(tab.id, fid, 'WB_UNDO').catch(function () { return { restored: 0, skipped: 0 }; });
+        }));
+      }).then(function (arr) {
+        var restored = 0, skipped = 0;
+        arr.forEach(function (r) { restored += r.restored || 0; skipped += r.skipped || 0; });
+        state.results = {};
+        setHint('已撤销 ' + restored + ' 个字段的填充' + (skipped ? '（' + skipped + ' 个自定义下拉需手动调整）' : '') + '。');
+      }).catch(function (err) {
+        setHint(err.message, 'err');
+      }).then(function () {
+        setBusy(false);
+        refreshAll();
+      });
     });
 
     $('btnClear').addEventListener('click', function () {

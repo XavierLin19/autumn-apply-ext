@@ -825,6 +825,109 @@
     return { added: added };
   }
 
+  /* ---------- 一键撤销快照 / 恢复 ---------- */
+
+  function captureSnapshot(fields) {
+    return (fields || []).map(function (f) {
+      var el = f && f.el;
+      var ctrl = f && f.control;
+      if (!el) return { id: f && f.id, control: ctrl, el: null, canRestore: false };
+
+      if (ctrl === 'file') {
+        return { id: f.id, control: ctrl, el: el, canRestore: false };
+      }
+      if (ctrl === 'select') {
+        return {
+          id: f.id, control: ctrl, el: el,
+          selectedIndex: typeof el.selectedIndex === 'number' ? el.selectedIndex : -1,
+          value: el.value || '',
+          canRestore: true
+        };
+      }
+      if (ctrl === 'radio') {
+        var name = el.getAttribute && el.getAttribute('name');
+        var group = name && typeof document !== 'undefined' && document.querySelectorAll
+          ? Array.prototype.slice.call(document.querySelectorAll('input[name="' + name.replace(/"/g, '\\"') + '"]'))
+          : [el];
+        var checkedEl = null;
+        for (var i = 0; i < group.length; i++) {
+          if (group[i].checked) { checkedEl = group[i]; break; }
+        }
+        return { id: f.id, control: ctrl, el: el, group: group, checkedEl: checkedEl, canRestore: true };
+      }
+      if (ctrl === 'checkbox') {
+        return { id: f.id, control: ctrl, el: el, checked: !!el.checked, canRestore: true };
+      }
+      if (ctrl === 'contenteditable') {
+        return { id: f.id, control: ctrl, el: el, innerHTML: el.innerHTML || '', canRestore: true };
+      }
+      if (ctrl === 'dropdown') {
+        if (el.tagName === 'INPUT' && !el.readOnly) {
+          return { id: f.id, control: ctrl, el: el, value: el.value || '', canRestore: true };
+        }
+        return { id: f.id, control: ctrl, el: el, canRestore: false };
+      }
+      return { id: f.id, control: ctrl, el: el, value: el.value || '', canRestore: true };
+    });
+  }
+
+  function restoreSnapshot(snapshot) {
+    var restored = 0;
+    var skipped = 0;
+    (snapshot || []).forEach(function (item) {
+      if (!item || !item.el || !item.canRestore) { skipped += 1; return; }
+      var el = item.el;
+      try {
+        if (item.control === 'select') {
+          var desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+          if (desc && desc.set) desc.set.call(el, item.value);
+          else el.value = item.value;
+          if (typeof item.selectedIndex === 'number') el.selectedIndex = item.selectedIndex;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          el.dispatchEvent(new Event('blur', { bubbles: true }));
+          restored += 1;
+          return;
+        }
+        if (item.control === 'radio') {
+          if (item.checkedEl) {
+            if (!item.checkedEl.checked) {
+              if (item.checkedEl.click) item.checkedEl.click();
+              else item.checkedEl.checked = true;
+            }
+          } else {
+            (item.group || [el]).forEach(function (r) { r.checked = false; });
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          restored += 1;
+          return;
+        }
+        if (item.control === 'checkbox') {
+          if (!!el.checked !== !!item.checked) {
+            if (el.click) el.click();
+            else {
+              el.checked = !!item.checked;
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          }
+          restored += 1;
+          return;
+        }
+        if (item.control === 'contenteditable') {
+          el.innerHTML = item.innerHTML;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          restored += 1;
+          return;
+        }
+        setNativeValue(el, item.value);
+        restored += 1;
+      } catch (e) {
+        skipped += 1;
+      }
+    });
+    return { restored: restored, skipped: skipped };
+  }
+
   WB.filler = {
     resolveValue: resolveValue,
     setNativeValue: setNativeValue,
@@ -834,6 +937,8 @@
     readOptions: readOptions,
     applyOptionByText: applyOptionByText,
     readCurrentValue: readCurrentValue,
+    captureSnapshot: captureSnapshot,
+    restoreSnapshot: restoreSnapshot,
     parseDateParts: parseDateParts,
     parseCalendarHeaderText: parseCalendarHeaderText,
     matchMonthText: matchMonthText,

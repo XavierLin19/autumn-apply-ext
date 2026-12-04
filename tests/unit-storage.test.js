@@ -113,6 +113,26 @@ t('同站并发 memorize 与 memorizeValue 不丢失任何一条写入', functio
   });
 });
 
+t('importAll 导入旧版备份时自动补齐新增字段默认值', function () {
+  return storage.importAll({
+    active: 'old1',
+    profiles: [{
+      id: 'old1',
+      label: '旧版档案',
+      basics: { name: '李雷' },
+      education: [{ school: '清华大学', degree: '硕士' }]
+    }]
+  }).then(function () {
+    return storage.getProfile('old1');
+  }).then(function (p) {
+    return p.basics.name === '李雷'
+      && p.basics.gradYear === ''
+      && p.skills.cet4 === ''
+      && p.education[0].school === '清华大学'
+      && p.education[0].college === '';
+  });
+});
+
 let failed = 0;
 (async function () {
   for (const c of cases) {

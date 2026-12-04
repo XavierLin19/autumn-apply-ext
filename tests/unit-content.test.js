@@ -273,6 +273,53 @@ t('WB_LEARN_VALUE 记住用户手动选择的选项后，后续自动填充直�
     && elPol.value === 'league_28';
 });
 
+t('WB_UNDO 一键撤销恢复填充前文本与下拉值并清理高亮标记', async function () {
+  resetBucket();
+  await WB.storage.saveProfile(WB.DEMO_PROFILE);
+
+  const basicsBox = {
+    nodeType: 1, tagName: 'DIV', style: {}, parentElement: null,
+    querySelectorAll: function (sel) {
+      return sel.indexOf('h1') >= 0 ? [{ nodeType: 1, tagName: 'H2', textContent: '基本信息' }] : [];
+    }
+  };
+  const elName = makeControl({ parentElement: basicsBox, attrs: { 'aria-label': '姓名' }, value: '旧名字' });
+  const elPol = makeControl({
+    tagName: 'SELECT',
+    parentElement: basicsBox,
+    attrs: { 'aria-label': '政治面貌' },
+    options: [
+      { textContent: '请选择', value: '' },
+      { textContent: '共青团员', value: 'league' }
+    ],
+    selectedIndex: 0,
+    value: ''
+  });
+  scannedNodes = [elName, elPol];
+
+  await sendMsg({ type: 'WB_SCAN' });
+  await sendMsg({ type: 'WB_FILL', options: { force: false } });
+  const filledOk = elName.value === WB.DEMO_PROFILE.basics.name && elPol.value === 'league';
+
+  const undoRes = await sendMsg({ type: 'WB_UNDO' });
+  return filledOk
+    && undoRes.ok && undoRes.restored === 2
+    && elName.value === '旧名字'
+    && elPol.value === '' && elPol.selectedIndex === 0;
+});
+
+t('overlay.clear 保留元素原有 outline 且能清理 Shadow DOM 内标色', function () {
+  const shadowNode = makeControl({ attrs: { 'aria-label': 'Shadow输入框' } });
+  shadowNode.style = { outline: '1px dashed #999', outlineOffset: '2px', transition: '' };
+  WB.overlay.mark(shadowNode, 'ok');
+  const markedOutline = shadowNode.style.outline;
+  WB.overlay.clear();
+  return markedOutline.indexOf('#0F6E56') >= 0
+    && shadowNode.style.outline === '1px dashed #999'
+    && shadowNode.style.outlineOffset === '2px'
+    && shadowNode.getAttribute('data-wb-mark') === null;
+});
+
 let failed = 0;
 (async function () {
   for (const c of cases) {
