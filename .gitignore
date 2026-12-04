@@ -1,0 +1,21 @@
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Packaging / logs
+*.crx
+*.pem
+*.zip
+*.log
+
+# Tooling caches
+node_modules/
+__pycache__/
+*.pyc

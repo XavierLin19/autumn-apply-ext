@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>档案编辑 · 秋招网申填表助手</title>
+<link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header class="hd">
+    <div class="hd-t">档案编辑</div>
+    <div class="hd-a">
+      <button id="btnImport0" class="btn primary">从简历导入</button>
+      <button id="btnNew" class="btn">新建档案</button>
+      <button id="btnDel" class="btn danger">删除</button>
+      <button id="btnSave" class="btn primary">保存</button>
+    </div>
+  </header>
+
+  <div class="bar">
+    <select id="profileSel" class="sel"></select>
+    <input id="labelInput" class="ipt" type="text" placeholder="档案名称" maxlength="40">
+  </div>
+
+  <div class="hint" id="hint">所有数据只保存在本机浏览器里，不会上传到任何服务器。</div>
+
+  <div id="form" class="form"></div>
+
+  <div class="foot">
+    <button id="btnExport" class="lnk">导出备份 JSON</button>
+    <button id="btnImport" class="lnk">导入恢复</button>
+    <input type="file" id="fileInput" accept=".json,application/json" hidden>
+  </div>
+
+  <script src="../shared/normalize.js"></script>
+  <script src="../shared/dict.js"></script>
+  <script src="../shared/schema.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

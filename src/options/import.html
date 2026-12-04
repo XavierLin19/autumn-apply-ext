@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>简历导入 · 秋招网申填表助手</title>
+<link rel="stylesheet" href="import.css">
+</head>
+<body>
+
+<header class="hd">
+  <div class="hd-l">
+    <div class="hd-t">从简历导入</div>
+    <div class="steps">
+      <span class="st" id="st1">1 输入</span>
+      <span class="st-arrow">→</span>
+      <span class="st" id="st2">2 解析</span>
+      <span class="st-arrow">→</span>
+      <span class="st" id="st3">3 确认</span>
+    </div>
+  </div>
+  <div class="hd-a">
+    <button id="btnSettings" class="btn">AI 设置</button>
+    <button id="btnBack" class="btn">返回档案</button>
+  </div>
+</header>
+
+<!-- AI 设置面板 -->
+<section class="panel" id="settingsPanel" hidden>
+  <h3>AI 辅助解析设置</h3>
+  <p class="tip">
+    关闭时：只用本地规则解析（手机、邮箱、学历、日期等强模式字段），其余需你手动补。<br>
+    开启后：会调用你填写的接口补全经历类字段，或识别截图。<strong>简历内容将离开本机</strong>，请确认可接受。
+  </p>
+  <div class="grid">
+    <div class="f"><label for="aiEnabled">启用 AI 辅助解析</label>
+      <select id="aiEnabled"><option value="0">关闭（仅本地规则）</option><option value="1">开启</option></select></div>
+    <div class="f"><label for="aiBaseUrl">接口地址（OpenAI 兼容）</label>
+      <input type="text" id="aiBaseUrl" placeholder="https://api.siliconflow.cn/v1"></div>
+    <div class="f"><label for="aiApiKey">API Key</label>
+      <input type="password" id="aiApiKey" placeholder="sk-..." autocomplete="off"></div>
+    <div class="f"><label for="aiModel">文本模型</label>
+      <input type="text" id="aiModel" placeholder="Qwen/Qwen2.5-7B-Instruct"></div>
+    <div class="f"><label for="aiVisionModel">视觉模型（用于截图，必须是支持图片输入的模型）</label>
+      <input type="text" id="aiVisionModel" placeholder="如 qwen-vl-plus / glm-4v / gpt-4o，不能填纯文本模型"></div>
+    <div class="f"><label for="aiDesensitize">发送前脱敏</label>
+      <select id="aiDesensitize"><option value="1">开启（姓名/手机/邮箱替换为占位符）</option><option value="0">关闭</option></select></div>
+    <div class="f"><label for="aiValueMap">填表时的选项语义映射</label>
+      <select id="aiValueMap"><option value="1">开启（下拉/单选匹配不上时让 AI 在备选项里挑）</option><option value="0">关闭</option></select></div>
+  </div>
+  <div class="row-btns">
+    <button id="btnSaveCfg" class="btn primary">保存设置</button>
+    <button id="btnTestConn" class="btn">测试连接</button>
+    <span class="muted" id="cfgHint"></span>
+  </div>
+</section>
+
+<!-- 步骤 1：输入 -->
+<section class="panel" id="inputPanel">
+  <div class="cards">
+    <div class="card">
+      <h3>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#185FA5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg>
+        上传简历文件
+      </h3>
+      <p class="tip">支持 .docx（Word）和 .txt。旧版 .doc 请另存为 .docx；PDF 暂不支持本地解析，请用右侧两种方式。</p>
+      <div class="drop" id="dropFile">
+        <span>点击选择文件，或把文件拖到这里</span>
+        <input type="file" id="fileInput" accept=".docx,.txt,.md" hidden>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#185FA5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        截图识别
+      </h3>
+      <p class="tip">上传简历截图，或直接 Ctrl+V 粘贴剪贴板里的图片。识别需要开启 AI 并配置视觉模型。</p>
+      <div class="drop" id="dropImage">
+        <span>点击选择图片，或 Ctrl+V 粘贴截图</span>
+        <input type="file" id="imageInput" accept="image/*" hidden>
+      </div>
+      <div id="imgPreview" class="preview" hidden>
+        <img id="imgTag" alt="待识别的简历截图">
+        <div class="row-btns">
+          <button id="btnParseImg" class="btn primary">识别这张截图</button>
+          <button id="btnClearImg" class="btn">移除图片</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#185FA5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+        粘贴简历文本
+      </h3>
+      <p class="tip">从 Word / PDF 里全选复制，直接粘到下面。零依赖、不联网，最稳的方式。</p>
+      <textarea id="rawText" class="raw" placeholder="把简历全文粘贴到这里…"></textarea>
+    </div>
+  </div>
+
+  <div class="row-btns">
+    <button id="btnParseText" class="btn primary">解析粘贴的文本</button>
+    <span class="muted" id="inputHint">选择一种方式开始</span>
+  </div>
+</section>
+
+<!-- 步骤 2/3：确认 -->
+<section class="panel" id="confirmPanel" hidden>
+  <div class="confirm-hd">
+    <div>
+      <h3>核对解析结果</h3>
+      <p class="tip" id="metaTip"></p>
+    </div>
+    <div class="row-btns">
+      <button id="btnWrite" class="btn primary">确认并写入档案</button>
+      <button id="btnCancel" class="btn">重新导入</button>
+    </div>
+  </div>
+
+  <div class="split">
+    <div class="side">
+      <div class="side-hd">简历原文</div>
+      <pre class="raw-view" id="rawView"></pre>
+    </div>
+    <div class="side">
+      <div class="side-hd">解析结果（可直接修改）</div>
+      <div id="fields" class="fields"></div>
+    </div>
+  </div>
+</section>
+
+<div class="hint" id="hint">所有解析结果都要经过你确认才会写入档案，不会自动生效。</div>
+
+<script src="../shared/normalize.js"></script>
+<script src="../shared/dict.js"></script>
+<script src="../shared/schema.js"></script>
+<script src="../shared/storage.js"></script>
+<script src="../shared/resume/docx.js"></script>
+<script src="../shared/resume/rules.js"></script>
+<script src="../shared/resume/llm.js"></script>
+<script src="import.js"></script>
+</body>
+</html>

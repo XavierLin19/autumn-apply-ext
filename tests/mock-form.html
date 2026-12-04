@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>模拟网申表单 · 秋招填表插件测试页</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    max-width: 940px; margin: 0 auto; padding: 24px 16px 80px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px; color: #1F2328; background: #F6F7F9;
+  }
+  h1 { font-size: 20px; margin-bottom: 6px; }
+  .lead { color: #5F6B7A; font-size: 13px; margin-bottom: 18px; line-height: 1.7; }
+  .toolbar {
+    background: #fff; border: 1px solid #E6E8EB; border-radius: 12px;
+    padding: 12px 16px; margin-bottom: 18px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+  }
+  .toolbar .t { font-size: 12.5px; color: #5F6B7A; margin-right: 4px; }
+  button {
+    min-height: 32px; padding: 0 12px; border: 1px solid #E6E8EB; border-radius: 8px;
+    background: #fff; font-size: 13px; font-family: inherit; cursor: pointer; color: #1F2328;
+  }
+  button:hover { background: #F6F8FA; }
+  button.primary { background: #185FA5; border-color: #185FA5; color: #fff; }
+  fieldset {
+    background: #fff; border: 1px solid #E6E8EB; border-radius: 12px;
+    padding: 14px 18px 18px; margin: 0 0 16px;
+  }
+  legend { font-size: 15px; font-weight: 600; color: #0C447C; padding: 0 6px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 7px 8px; vertical-align: middle; }
+  td.lb { width: 120px; color: #5F6B7A; font-size: 13px; text-align: right; white-space: nowrap; }
+  input[type="text"], input[type="date"], input[type="month"], input[type="email"], input[type="tel"], select, textarea {
+    width: 100%; min-height: 32px; padding: 6px 9px;
+    border: 1px solid #D8DCE0; border-radius: 6px; font-size: 14px; font-family: inherit; color: #1F2328;
+  }
+  textarea { min-height: 60px; resize: vertical; }
+  .radio-group { display: flex; gap: 14px; align-items: center; }
+  .radio-group label { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+  .item { border: 1px dashed #D8DCE0; border-radius: 10px; padding: 12px; margin-bottom: 10px; background: #FCFCFD; }
+  .item-hd { font-size: 12px; color: #8A94A6; margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .item-hd button { border: none; color: #A32D2D; background: none; padding: 0; min-height: auto; }
+  .editable {
+    border: 1px solid #D8DCE0; border-radius: 6px; min-height: 70px;
+    padding: 8px 10px; background: #fff; line-height: 1.7;
+  }
+  .note {
+    margin-top: 14px; padding: 10px 12px; background: #E6F1FB; border-radius: 8px;
+    font-size: 12.5px; color: #0C447C; line-height: 1.7;
+  }
+  .addrow { margin-top: 8px; }
+  .foot-note { margin-top: 20px; font-size: 12px; color: #8A94A6; line-height: 1.8; }
+  @media (max-width: 640px) {
+    td.lb { width: 88px; }
+    td { display: block; width: 100% !important; }
+    tr { display: block; margin-bottom: 6px; }
+  }
+</style>
+</head>
+<body>
+
+<h1>模拟网申表单（用于测试填充）</h1>
+<p class="lead">
+  这是一个刻意做成"老式网申"风格的测试页：table 布局、标签在左侧单元格、带动态行、混合了原生与受控组件。
+  打开扩展弹窗 → 点「扫描」→ 点「一键填充」即可验证效果。
+</p>
+
+<div class="toolbar">
+  <span class="t">受控组件验证：</span>
+  <button id="btnRerender" class="primary">模拟框架重新渲染</button>
+  <button id="btnPrint">打印当前值到控制台</button>
+  <button id="btnClear">清空全部</button>
+  <span class="t">（先填充，再点"重新渲染"：值还在说明事件派发成功）</span>
+</div>
+
+<form onsubmit="return false;">
+
+  <fieldset>
+    <legend>基本信息</legend>
+    <table>
+      <tr>
+        <td class="lb">姓名（必填）</td><td><input type="text" name="name" data-leaf="name" data-group="basics"></td>
+        <td class="lb">性别</td>
+        <td>
+          <div class="radio-group">
+            <label><input type="radio" name="gender" value="男" data-leaf="gender" data-group="basics">男</label>
+            <label><input type="radio" name="gender" value="女" data-leaf="gender" data-group="basics">女</label>
+          </div>
+        </td>
+      </tr>
+      <tr>
+        <td class="lb">出生日期</td><td><input type="date" name="birth" data-leaf="birthDate" data-group="basics"></td>
+        <td class="lb">手机号码</td><td><input type="tel" name="phone" data-leaf="phone" data-group="basics"></td>
+      </tr>
+      <tr>
+        <td class="lb">电子邮箱</td><td><input type="email" name="email" data-leaf="email" data-group="basics"></td>
+        <td class="lb">微信号</td><td><input type="text" name="wechat" data-leaf="wechat" data-group="basics"></td>
+      </tr>
+      <tr>
+        <td class="lb">政治面貌</td>
+        <td>
+          <select name="political" data-leaf="politicalStatus" data-group="basics">
+            <option value="">请选择</option>
+            <option value="中共党员">中共党员</option>
+            <option value="共青团员">共青团员</option>
+            <option value="群众">群众</option>
+          </select>
+        </td>
+        <td class="lb">籍贯</td><td><input type="text" name="hukou" data-leaf="hukou" data-group="basics"></td>
+      </tr>
+      <tr>
+        <td class="lb">现居城市</td><td><input type="text" name="city" data-leaf="city" data-group="basics"></td>
+        <td class="lb">通讯地址</td><td><input type="text" name="address" data-leaf="address" data-group="basics"></td>
+      </tr>
+    </table>
+  </fieldset>
+
+  <fieldset>
+    <legend>教育经历</legend>
+    <div id="eduRows"></div>
+    <button type="button" class="addrow" id="addEdu">+ 添加教育经历</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>实习经历</legend>
+    <div id="workRows"></div>
+    <button type="button" class="addrow" id="addWork">+ 添加实习经历</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>项目经历</legend>
+    <div id="projRows"></div>
+    <button type="button" class="addrow" id="addProj">+ 添加项目经历</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>获奖情况</legend>
+    <div id="awardRows"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>技能与证书</legend>
+    <table>
+      <tr>
+        <td class="lb">语言能力</td><td><input type="text" name="lang" data-leaf="languages" data-group="skills"></td>
+        <td class="lb">证书</td><td><input type="text" name="cert" data-leaf="certificates" data-group="skills"></td>
+      </tr>
+      <tr>
+        <td class="lb">专业技能</td><td colspan="3"><input type="text" name="tools" data-leaf="tools" data-group="skills"></td>
+      </tr>
+    </table>
+  </fieldset>
+
+  <fieldset>
+    <legend>自我评价</legend>
+    <div class="editable" contenteditable="true" data-leaf="selfEvaluation" data-group="basics"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>附件</legend>
+    <table>
+      <tr>
+        <td class="lb">上传简历</td>
+        <td><input type="file" name="resume" accept=".pdf,.doc,.docx"></td>
+      </tr>
+    </table>
+    <div class="note">文件上传受浏览器安全限制，插件无法自动赋值，会标记为"需手动操作"。</div>
+  </fieldset>
+
+</form>
+
+<p class="foot-note">
+  说明：本页刻意使用了 table 布局、必填星号、date 控件、contenteditable 富文本、radio 组与动态行，
+  覆盖了网申表单最常见的几种形态。自定义 div 下拉（非原生 select）属于 M2 适配范围，本页未包含。
+</p>
+
+<script>
+(function () {
+  'use strict';
+
+  // 受控组件模拟：state 由框架持有，DOM 只是投影
+  var store = {};
+
+  var ROW_DEFS = {
+    eduRows: { group: 'education', title: '教育', addId: 'addEdu', fields: [
+      { leaf: 'school', label: '学校名称' },
+      { leaf: 'degree', label: '学历', type: 'select', options: ['博士', '硕士', '本科', '大专'] },
+      { leaf: 'major', label: '专业' },
+      { leaf: 'startDate', label: '入学时间', type: 'month' },
+      { leaf: 'endDate', label: '毕业时间', type: 'month' },
+      { leaf: 'gpa', label: 'GPA' },
+      { leaf: 'ranking', label: '专业排名' }
+    ] },
+    workRows: { group: 'internships', title: '实习', addId: 'addWork', fields: [
+      { leaf: 'company', label: '公司名称' },
+      { leaf: 'department', label: '所在部门' },
+      { leaf: 'role', label: '职位' },
+      { leaf: 'startDate', label: '开始时间', type: 'month' },
+      { leaf: 'endDate', label: '结束时间', type: 'month' },
+      { leaf: 'description', label: '工作内容', type: 'textarea' }
+    ] },
+    projRows: { group: 'projects', title: '项目', addId: 'addProj', fields: [
+      { leaf: 'name', label: '项目名称' },
+      { leaf: 'role', label: '项目角色' },
+      { leaf: 'startDate', label: '开始时间', type: 'month' },
+      { leaf: 'endDate', label: '结束时间', type: 'month' },
+      { leaf: 'description', label: '项目描述', type: 'textarea' }
+    ] },
+    awardRows: { group: 'awards', title: '获奖', addId: null, fields: [
+      { leaf: 'name', label: '奖项名称' },
+      { leaf: 'issuer', label: '颁发机构' },
+      { leaf: 'date', label: '获奖时间', type: 'month' }
+    ] }
+  };
+
+  function makeInput(def) {
+    var el;
+    if (def.type === 'select') {
+      el = document.createElement('select');
+      var o0 = document.createElement('option');
+      o0.value = ''; o0.textContent = '请选择';
+      el.appendChild(o0);
+      def.options.forEach(function (v) {
+        var o = document.createElement('option');
+        o.value = v; o.textContent = v;
+        el.appendChild(o);
+      });
+    } else if (def.type === 'textarea') {
+      el = document.createElement('textarea');
+    } else {
+      el = document.createElement('input');
+      el.type = def.type || 'text';
+    }
+    el.setAttribute('data-leaf', def.leaf);
+    el.setAttribute('data-group', def.group);
+    el.setAttribute('name', def.group + '_' + def.leaf);
+    return el;
+  }
+
+  function keyOf(el) {
+    var idx = el.getAttribute('data-idx') || '0';
+    return el.getAttribute('data-group') + '.' + idx + '.' + el.getAttribute('data-leaf');
+  }
+
+  function bind(el) {
+    if (el.type === 'file') return;
+    el.addEventListener('input', function () { store[keyOf(el)] = el.value; });
+    el.addEventListener('change', function () {
+      if (el.type === 'radio') { if (el.checked) store[keyOf(el)] = el.value; }
+      else store[keyOf(el)] = el.value;
+    });
+    if (el.isContentEditable) {
+      el.addEventListener('input', function () { store[keyOf(el)] = el.innerText; });
+    }
+  }
+
+  function buildRow(def, idx) {
+    var box = document.createElement('div');
+    box.className = 'item';
+
+    var hd = document.createElement('div');
+    hd.className = 'item-hd';
+    var t = document.createElement('span');
+    t.textContent = def.title + ' 第 ' + (idx + 1) + ' 条';
+    var rm = document.createElement('button');
+    rm.type = 'button';
+    rm.textContent = '删除';
+    rm.addEventListener('click', function () { box.remove(); renumber(def); });
+    hd.appendChild(t);
+    hd.appendChild(rm);
+    box.appendChild(hd);
+
+    var tb = document.createElement('table');
+    var tr = null;
+    def.fields.forEach(function (f, i) {
+      if (i % 2 === 0) { tr = document.createElement('tr'); tb.appendChild(tr); }
+      var tdL = document.createElement('td');
+      tdL.className = 'lb';
+      tdL.textContent = f.label;
+      var tdV = document.createElement('td');
+      var input = makeInput(f);
+      input.setAttribute('data-idx', String(idx));
+      tdV.appendChild(input);
+      tr.appendChild(tdL);
+      tr.appendChild(tdV);
+    });
+    box.appendChild(tb);
+    return box;
+  }
+
+  function renumber(def) {
+    var host = document.getElementById(def.hostId);
+    var rows = host.querySelectorAll('.item');
+    for (var r = 0; r < rows.length; r++) {
+      var inputs = rows[r].querySelectorAll('[data-leaf]');
+      for (var i = 0; i < inputs.length; i++) inputs[i].setAttribute('data-idx', String(r));
+      var t = rows[r].querySelector('.item-hd span');
+      if (t) t.textContent = def.title + ' 第 ' + (r + 1) + ' 条';
+    }
+  }
+
+  function addRow(def, hostId) {
+    var host = document.getElementById(hostId);
+    var idx = host.querySelectorAll('.item').length;
+    var row = buildRow(def, idx);
+    host.appendChild(row);
+    var inputs = row.querySelectorAll('[data-leaf]');
+    for (var i = 0; i < inputs.length; i++) bind(inputs[i]);
+    return row;
+  }
+
+  function init() {
+    Object.keys(ROW_DEFS).forEach(function (hostId) {
+      var def = ROW_DEFS[hostId];
+      def.hostId = hostId;
+      addRow(def, hostId);
+      if (def.addId) {
+        document.getElementById(def.addId).addEventListener('click', function () { addRow(def, hostId); });
+      }
+    });
+
+    // 基本信息与技能区的静态控件
+    var statics = document.querySelectorAll('input[type="text"], input[type="date"], input[type="month"], input[type="email"], input[type="tel"], select[data-group="basics"], select[data-group="skills"], textarea');
+    for (var i = 0; i < statics.length; i++) {
+      if (statics[i].closest('.item')) continue;
+      statics[i].setAttribute('data-idx', '0');
+      bind(statics[i]);
+    }
+    var radios = document.querySelectorAll('input[type="radio"]');
+    for (var j = 0; j < radios.length; j++) {
+      radios[j].setAttribute('data-idx', '0');
+      bind(radios[j]);
+    }
+    var editable = document.querySelector('[contenteditable="true"]');
+    if (editable) { editable.setAttribute('data-idx', '0'); bind(editable); }
+  }
+
+  // 模拟 React/Vue 重新渲染：把 state 回写到 DOM
+  document.getElementById('btnRerender').addEventListener('click', function () {
+    var nodes = document.querySelectorAll('[data-leaf]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.type === 'file') continue;
+      if (el.type === 'radio') { el.checked = (store[keyOf(el)] === el.value); continue; }
+      if (el.isContentEditable) { el.innerText = store[keyOf(el)] || ''; continue; }
+      el.value = store[keyOf(el)] || '';
+    }
+    alert('已按框架内部 state 重新渲染 DOM。\n值还在 → 说明扩展的事件派发成功；\n值被清空 → 说明只是改了 DOM 没通知框架。');
+  });
+
+  document.getElementById('btnPrint').addEventListener('click', function () {
+    var out = {};
+    Object.keys(store).forEach(function (k) { if (store[k]) out[k] = store[k]; });
+    console.log('[模拟表单] 框架内部 state:', out);
+    alert('已输出到控制台（F12 → Console）');
+  });
+
+  document.getElementById('btnClear').addEventListener('click', function () {
+    store = {};
+    var nodes = document.querySelectorAll('[data-leaf]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.type === 'file') continue;
+      if (el.type === 'radio') { el.checked = false; continue; }
+      if (el.isContentEditable) { el.innerText = ''; continue; }
+      el.value = '';
+    }
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

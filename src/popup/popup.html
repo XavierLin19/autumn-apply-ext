@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>秋招网申填表助手</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="hd">
+    <div class="hd-t">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#185FA5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h4"/></svg>
+      秋招网申填表助手
+    </div>
+    <div class="hd-s" id="siteName">—</div>
+  </header>
+
+  <div class="bar">
+    <select id="profileSel" class="sel" title="选择档案"></select>
+    <button id="btnScan" class="btn">扫描</button>
+    <button id="btnFill" class="btn primary">一键填充</button>
+    <button id="btnAi" class="btn" title="对未识别的字段调用 AI 补一次，结果记住">AI 辅助</button>
+  </div>
+
+  <div class="stat" id="statBox">
+    <div class="stat-i"><span class="dot d-auto"></span><span id="nAuto">0</span> 可直接填</div>
+    <div class="stat-i"><span class="dot d-confirm"></span><span id="nConfirm">0</span> 待确认</div>
+    <div class="stat-i"><span class="dot d-ignore"></span><span id="nIgnore">0</span> 未识别</div>
+  </div>
+
+  <div class="hint" id="hint">点「扫描」先看看能认出哪些字段。</div>
+
+  <div class="list" id="list"></div>
+
+  <div class="foot">
+    <button id="btnExport" class="lnk">导出备份</button>
+    <button id="btnImport" class="lnk">导入恢复</button>
+    <button id="btnEdit" class="lnk">编辑档案</button>
+    <button id="btnClear" class="lnk danger">清除标记</button>
+    <input type="file" id="fileInput" accept=".json,application/json" hidden>
+  </div>
+
+  <script src="../shared/normalize.js"></script>
+  <script src="../shared/dict.js"></script>
+  <script src="../shared/schema.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

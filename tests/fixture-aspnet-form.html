@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>仿 ASP.NET 老式网申（识别回归用）</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; font-size: 13px; background: #dfe7ef; }
+  .panel { background: #fff; max-width: 760px; margin: 20px auto; padding: 14px 18px; }
+  .sec-hd { color: #1a3c6e; font-weight: bold; border-left: 3px solid #c00; padding-left: 6px; margin: 12px 0 6px; }
+  table.form { width: 100%; border-collapse: collapse; }
+  table.form td { padding: 4px 6px; vertical-align: middle; }
+  table.form td.lb { width: 110px; text-align: right; color: #333; white-space: nowrap; }
+  input[type=text], select { width: 180px; padding: 3px 5px; border: 1px solid #7f9db9; font-size: 13px; }
+  .btn { background: #245ea9; color: #fff; border: none; padding: 6px 22px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="panel">
+
+  <div class="sec-hd">基本信息 (必填)</div>
+  <table class="form">
+    <tr>
+      <td class="lb">姓名:</td><td><input type="text" name="ctl00$cph$txtName" id="ctl00_cph_txtName"></td>
+      <td class="lb">民族:</td><td><select name="ctl00$cph$ddlNation"><option value="">-请选择-</option><option>汉族</option><option>回族</option></select></td>
+    </tr>
+    <tr>
+      <td class="lb">出生地:</td><td><input type="text" name="ctl00$cph$txtBirth"></td>
+      <td class="lb">联系电话:</td><td><input type="text" name="ctl00$cph$txtPhone"></td>
+    </tr>
+    <tr>
+      <td class="lb">通讯地址:</td><td><input type="text" name="ctl00$cph$txtAddr"></td>
+      <td class="lb">E-mail:</td><td><input type="text" name="ctl00$cph$txtMail"></td>
+    </tr>
+    <tr>
+      <td class="lb">紧急联系人:</td><td><input type="text" name="ctl00$cph$txtEmc"></td>
+      <td class="lb">紧急联系方式:</td><td><input type="text" name="ctl00$cph$txtEmcTel"></td>
+    </tr>
+  </table>
+
+  <div class="sec-hd">教育信息 (必填)</div>
+  <table class="form">
+    <tr>
+      <td class="lb">毕业院校:</td><td><input type="text" name="ctl00$cph$txtSch"></td>
+      <td class="lb">所学专业:</td><td><input type="text" name="ctl00$cph$txtMajor"></td>
+    </tr>
+    <tr>
+      <td class="lb">入学时间:</td><td><input type="text" name="ctl00$cph$txtEduFrom"></td>
+      <td class="lb">毕业时间:</td><td><input type="text" name="ctl00$cph$txtEduTo"></td>
+    </tr>
+  </table>
+
+  <div class="sec-hd">家庭成员及主要社会关系</div>
+  <table class="form">
+    <tr>
+      <td class="lb">姓名:</td><td><input type="text" name="ctl00$cph$famName1"></td>
+      <td class="lb">关系:</td><td><input type="text" name="ctl00$cph$famRel1"></td>
+    </tr>
+    <tr>
+      <td class="lb">工作单位:</td><td><input type="text" name="ctl00$cph$famUnit1"></td>
+      <td class="lb">联系电话:</td><td><input type="text" name="ctl00$cph$famTel1"></td>
+    </tr>
+  </table>
+
+  <div class="sec-hd">求职状态（自定义下拉模拟）</div>
+  <table class="form">
+    <tr>
+      <td class="lb">求职状态:</td>
+      <td>
+        <!-- 仿 React 版自定义下拉：readonly input + 全局浮层，直接写 value 框架不认 -->
+        <input type="text" id="cdd" readonly placeholder="请选择求职状态" style="background:#fff;cursor:pointer;">
+        <div id="cdd-panel" style="display:none;position:absolute;background:#fff;border:1px solid #999;box-shadow:0 2px 6px rgba(0,0,0,.2);z-index:99;"></div>
+        <span id="cdd-result" style="color:#080;"></span>
+        <script>
+          (function () {
+            var input = document.getElementById('cdd');
+            var panel = document.getElementById('cdd-panel');
+            var result = document.getElementById('cdd-result');
+            var OPTS = ['在职，考虑机会', '在职，暂不考虑', '离职，随时到岗', '在校生'];
+            var opened = false;
+            function open() {
+              panel.innerHTML = '';
+              OPTS.forEach(function (o) {
+                var li = document.createElement('li');
+                li.textContent = o;
+                li.style.cssText = 'list-style:none;padding:5px 12px;cursor:pointer;position:relative;';
+                li.addEventListener('mousedown', function () {
+                  input.value = o;
+                  result.textContent = '✔ 框架状态已更新：' + o;
+                  close();
+                });
+                panel.appendChild(li);
+              });
+              panel.style.display = 'block';
+              opened = true;
+            }
+            function close() { panel.style.display = 'none'; opened = false; }
+            input.addEventListener('mousedown', function (e) { e.preventDefault(); opened ? close() : open(); });
+            document.addEventListener('mousedown', function (e) {
+              if (opened && !panel.contains(e.target) && e.target !== input) close();
+            });
+            // 直接写 value（不走点选）时框架不认 —— 复现"保存报错请选择"
+            Object.defineProperty(input, '_frameworkValue', { value: '', writable: true });
+          })();
+        </script>
+      </td>
+    </tr>
+  </table>
+
+  <div class="sec-hd">出生日期（日历面板模拟）+ 籍贯（级联模拟）</div>
+  <table class="form">
+    <tr>
+      <td class="lb">出生日期:</td>
+      <td style="position:relative;">
+        <input type="text" id="dp" placeholder="请选择出生日期" style="background:#fff;cursor:pointer;">
+        <div id="dp-panel" style="display:none;position:absolute;background:#fff;border:1px solid #999;padding:6px;z-index:99;">
+          <div style="text-align:center;">
+            <span id="dp-prevY" style="cursor:pointer;">«</span>
+            <span id="dp-prevM" style="cursor:pointer;">‹</span>
+            <b id="dp-hd">2026年 9月</b>
+            <span id="dp-nextM" style="cursor:pointer;">›</span>
+            <span id="dp-nextY" style="cursor:pointer;">»</span>
+          </div>
+          <div id="dp-days" style="display:grid;grid-template-columns:repeat(7,28px);margin-top:4px;"></div>
+          <div style="text-align:center;cursor:pointer;margin-top:4px;" id="dp-today">今天</div>
+        </div>
+        <span id="dp-result" style="color:#080;"></span>
+        <script>
+          (function () {
+            var input = document.getElementById('dp'), panel = document.getElementById('dp-panel');
+            var hd = document.getElementById('dp-hd'), days = document.getElementById('dp-days');
+            var y = 2026, m = 9;
+            function render() {
+              hd.textContent = y + '年 ' + m + '月';
+              days.innerHTML = '';
+              for (var d = 1; d <= 30; d++) {
+                var s = document.createElement('span');
+                s.textContent = d;
+                s.style.cssText = 'text-align:center;cursor:pointer;padding:2px;position:relative;';
+                s.addEventListener('mousedown', function (e) {
+                  input.value = y + '-' + (m < 10 ? '0' : '') + m + '-' + (e.target.textContent < 10 ? '0' : '') + e.target.textContent;
+                  document.getElementById('dp-result').textContent = '✔ 已选：' + input.value;
+                  panel.style.display = 'none';
+                });
+                days.appendChild(s);
+              }
+            }
+            function step(dy, dm) { y += dy; m += dm; if (m > 12) { m = 1; y++; } if (m < 1) { m = 12; y--; } render(); }
+            document.getElementById('dp-prevY').onmousedown = function () { step(-1, 0); };
+            document.getElementById('dp-prevM').onmousedown = function () { step(0, -1); };
+            document.getElementById('dp-nextM').onmousedown = function () { step(0, 1); };
+            document.getElementById('dp-nextY').onmousedown = function () { step(1, 0); };
+            document.getElementById('dp-today').onmousedown = function () {
+              input.value = '2026-09-23'; document.getElementById('dp-result').textContent = '✔ 已选今天'; panel.style.display = 'none';
+            };
+            input.addEventListener('mousedown', function (e) {
+              e.preventDefault();
+              var show = panel.style.display === 'none';
+              panel.style.display = show ? 'block' : 'none';
+              if (show) render();
+            });
+            render();
+          })();
+        </script>
+      </td>
+    </tr>
+    <tr>
+      <td class="lb">籍贯:</td>
+      <td style="position:relative;">
+        <input type="text" id="cs" readonly placeholder="请选择籍贯" style="background:#fff;cursor:pointer;">
+        <div id="cs-panel" style="display:none;position:absolute;background:#fff;border:1px solid #999;z-index:99;">
+          <ul id="cs-l1" style="list-style:none;margin:0;padding:4px;max-height:160px;overflow:auto;float:left;width:90px;border-right:1px solid #eee;"></ul>
+          <ul id="cs-l2" style="list-style:none;margin:0;padding:4px;max-height:160px;overflow:auto;float:left;width:90px;"></ul>
+          <div style="clear:both;"></div>
+        </div>
+        <span id="cs-result" style="color:#080;"></span>
+        <script>
+          (function () {
+            var input = document.getElementById('cs'), panel = document.getElementById('cs-panel');
+            var l1 = document.getElementById('cs-l1'), l2 = document.getElementById('cs-l2');
+            var DATA = { '浙江省': ['杭州市', '宁波市'], '江苏省': ['南京市', '苏州市'], '北京市': ['北京市'] };
+            var picked = '';
+            function fill2(prov) {
+              l2.innerHTML = '';
+              DATA[prov].forEach(function (c) {
+                var li = document.createElement('li');
+                li.textContent = c;
+                li.style.cssText = 'padding:4px 8px;cursor:pointer;position:relative;';
+                li.addEventListener('mousedown', function () {
+                  picked = prov + c;
+                  input.value = picked;
+                  document.getElementById('cs-result').textContent = '✔ 级联已选：' + picked;
+                  panel.style.display = 'none';
+                });
+                l2.appendChild(li);
+              });
+            }
+            Object.keys(DATA).forEach(function (prov) {
+              var li = document.createElement('li');
+              li.textContent = prov;
+              li.style.cssText = 'padding:4px 8px;cursor:pointer;position:relative;';
+              li.addEventListener('mousedown', function () { fill2(prov); });
+              l1.appendChild(li);
+            });
+            input.addEventListener('mousedown', function (e) {
+              e.preventDefault();
+              panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+            });
+          })();
+        </script>
+      </td>
+    </tr>
+  </table>
+
+  <p><button class="btn" type="button">保存</button></p>
+</div>
+</body>
+</html>
