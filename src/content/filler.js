@@ -96,11 +96,16 @@
   var PANEL_SEL = '[role="listbox"],[role="menu"],[role="list"],.ant-select-dropdown,.el-select-dropdown,.el-picker-panel,.ivu-select-dropdown,.u-select-dropdown,.select2-dropdown,.dropdown-menu,[class*="dropdown"],[class*="select-menu"],[class*="picker-panel"],[class*="options"]';
   var OPTION_SEL = '[role="option"],[role="menuitem"],li,.ant-select-item,.el-select-dropdown__item,.el-cascader-node,.ivu-select-item,.u-select-item,.select2-results__option,[class*="option"],[class*="menu-item"],[class*="list-item"]';
 
-  // 当前可见弹层里的候选项（只留最内层节点，避免 li>span 双重计数）
-  function collectPanelOptions(trigger) {
-    var panels = Array.prototype.slice.call(document.querySelectorAll(PANEL_SEL)).filter(function (p) {
+  // 当前可见弹层列表
+  function findVisiblePanels(trigger) {
+    return Array.prototype.slice.call(document.querySelectorAll(PANEL_SEL)).filter(function (p) {
       return visible(p) && !p.contains(trigger) && !trigger.contains(p);
     });
+  }
+
+  // 当前可见弹层里的候选项（只留最内层节点，避免 li>span 双重计数）
+  function collectPanelOptions(trigger) {
+    var panels = findVisiblePanels(trigger);
     var scopes = panels.length ? panels : [document]; // 无特征浮层的兜底：全局找可见候选项
     var items = [];
     scopes.forEach(function (scope) {
@@ -171,22 +176,94 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  // 日历面板头："2026年 9月"。限定短文本元素，避免全文档正则扫大节点
-  function findCalendarHeader() {
+  var EN_MONTHS = {
+    jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+    apr: 4, april: 4, may: 5, jun: 6, june: 6,
+    jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9,
+    oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12
+  };
+  var CN_MONTHS = {
+    '一月': 1, '二月': 2, '三月': 3, '四月': 4, '五月': 5, '六月': 6,
+    '七月': 7, '八月': 8, '九月': 9, '十月': 10, '十一月': 11, '十二月': 12
+  };
+  var PICKER_PANEL_SEL = '[class*="picker"],[class*="calendar"],[class*="date"],[class*="panel"],[class*="dropdown"],[role="dialog"]';
+
+  // 解析日历面板表头：支持 "2026年 9月"、"May 2026"、"2026-05"、"2026 May"，及年月面板的纯年份 "2026年"
+  function parseCalendarHeaderText(text, inPickerPanel) {
+    var t = WB.cleanText(text || '');
+    if (!t || t.length > 28) return null;
+
+    var m = t.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月$/);
+    if (m) return { mode: 'day', y: +m[1], m: +m[2] };
+
+    m = t.match(/^(\d{4})\s*[-/.]\s*(\d{1,2})$/);
+    if (m && +m[2] >= 1 && +m[2] <= 12) return { mode: 'day', y: +m[1], m: +m[2] };
+
+    m = t.match(/^([A-Za-z]+)\.?\s+(\d{4})$/);
+    if (m && EN_MONTHS[m[1].toLowerCase()]) {
+      return { mode: 'day', y: +m[2], m: EN_MONTHS[m[1].toLowerCase()] };
+    }
+
+    m = t.match(/^(\d{4})\s+([A-Za-z]+)\.?$/);
+    if (m && EN_MONTHS[m[2].toLowerCase()]) {
+      return { mode: 'day', y: +m[1], m: EN_MONTHS[m[2].toLowerCase()] };
+    }
+
+    if (inPickerPanel) {
+      m = t.match(/^(\d{4})\s*年?$/);
+      if (m && +m[1] >= 1900 && +m[1] <= 2100) return { mode: 'month', y: +m[1], m: 0 };
+    }
+    return null;
+  }
+
+  function matchMonthText(text, monthNum) {
+    var t = WB.cleanText(text || '');
+    if (!t || t.length > 14) return false;
+    var m = t.match(/^0?(\d{1,2})\s*月?$/);
+    if (m && +m[1] === monthNum) return true;
+    if (CN_MONTHS[t] === monthNum) return true;
+    var key = t.replace(/\.$/, '').toLowerCase();
+    return EN_MONTHS[key] === monthNum;
+  }
+
+  // 查找所有可见日历面板表头（兼容双面板 RangePicker 与年月面板）
+  function findCalendarHeaders() {
+    var dayHeaders = [];
+    var monthHeaders = [];
     var cands = document.querySelectorAll('span,div,th,td,button');
     for (var i = 0; i < cands.length; i++) {
       var el = cands[i];
       if (!visible(el) || el.children.length > 2) continue;
-      var t = WB.cleanText(el.textContent || '');
-      var m = t.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月$/);
-      if (m) return { el: el, y: +m[1], m: +m[2] };
+      var inPanel = !!(el.closest && el.closest(PICKER_PANEL_SEL));
+      var parsed = parseCalendarHeaderText(el.textContent || '', inPanel);
+      if (!parsed) continue;
+      var item = { el: el, mode: parsed.mode, y: parsed.y, m: parsed.m };
+      if (parsed.mode === 'day') dayHeaders.push(item);
+      else monthHeaders.push(item);
+    }
+    return dayHeaders.length ? dayHeaders : monthHeaders;
+  }
+
+  function findCalendarHeader() {
+    return findCalendarHeaders()[0] || null;
+  }
+
+  // 点月份格（年月选择器 MonthPicker）
+  function pickMonth(container, m) {
+    var cands = container.querySelectorAll('td,span,div,a,li');
+    for (var i = 0; i < cands.length; i++) {
+      var c = cands[i];
+      if (!visible(c) || c.children.length > 1) continue;
+      var cls = (typeof c.className === 'string' ? c.className : (c.className && c.className.baseVal) || '');
+      if (/disabled/i.test(cls)) continue;
+      if (matchMonthText(c.textContent || '', m)) return c;
     }
     return null;
   }
 
   // 前后翻页按钮：class 含 prev/next/super 或文本 « ‹ › »
   function findCalendarArrows(headerEl) {
-    var container = headerEl.closest('[class*="panel"],[class*="dropdown"],[class*="picker"],[role="dialog"]') || document.body;
+    var container = headerEl.closest(PICKER_PANEL_SEL) || document.body;
     var cands = container.querySelectorAll('span,i,a,button,div');
     var r = { prevM: null, nextM: null, prevY: null, nextY: null };
     Array.prototype.slice.call(cands).forEach(function (c) {
@@ -219,14 +296,15 @@
     return best && best.el;
   }
 
-  // 已打开面板后的日历驱动：键入优先（多数 picker 支持），失败走翻页+点格
+  // 已打开面板后的日历驱动：键入优先（多数 picker 支持），失败走翻页+点格（含年月面板与双面板）
   async function driveCalendar(el, value) {
     var parts = parseDateParts(value);
     if (!parts) return false;
 
     // 路径一：键入 + Enter（element/ant 的可输入 picker）
     if (!el.readOnly) {
-      var fmt = parts.y + '-' + pad2(parts.m) + (parts.d ? '-' + pad2(parts.d) : '');
+      var isMonthField = !parts.d || /month|年月/i.test((el.getAttribute && el.getAttribute('placeholder')) || '');
+      var fmt = parts.y + '-' + pad2(parts.m) + (!isMonthField && parts.d ? '-' + pad2(parts.d) : '');
       typeInto(el, fmt);
       fireKey(el, 'keydown', 'Enter');
       fireKey(el, 'keyup', 'Enter');
@@ -241,13 +319,53 @@
       }
     }
 
-    // 路径二：翻页到目标年月，再点日期格
+    var headers = findCalendarHeaders();
+    if (!headers.length) return false;
+
+    // 路径二 A：纯年月面板（只显示年份表头 + 12 个月）
+    if (headers[0].mode === 'month') {
+      var yGuard = 0;
+      while (yGuard++ < 40) {
+        headers = findCalendarHeaders();
+        var yh = headers[0];
+        if (!yh) return false;
+        if (yh.y === parts.y) break;
+        var yArrows = findCalendarArrows(yh.el);
+        var yBtn = parts.y > yh.y ? (yArrows.nextY || yArrows.nextM) : (yArrows.prevY || yArrows.prevM);
+        if (!yBtn) return false;
+        fireMouse(yBtn, 'mousedown'); fireMouse(yBtn, 'mouseup'); fireMouse(yBtn, 'click');
+        await sleep(90);
+        var yh2 = findCalendarHeader();
+        if (yh2 && yh2.y === yh.y) return false;
+      }
+      var mContainer = (headers[0] && headers[0].el.closest && headers[0].el.closest(PICKER_PANEL_SEL)) || document.body;
+      var monthEl = pickMonth(mContainer, parts.m);
+      if (!monthEl) return false;
+      fireMouse(monthEl, 'mouseover'); fireMouse(monthEl, 'mousedown'); fireMouse(monthEl, 'mouseup'); fireMouse(monthEl, 'click');
+      await sleep(100);
+      var mOk = verifyDate(readShown(el), parts);
+      if (mOk) el.dispatchEvent(new Event('change', { bubbles: true }));
+      else closePanel();
+      return mOk;
+    }
+
+    // 路径二 B：常规日历面板（兼容双面板 RangePicker）
+    function matchHeader(hs) {
+      for (var i = 0; i < hs.length; i++) {
+        if (hs[i].y === parts.y && hs[i].m === parts.m) return hs[i];
+      }
+      return null;
+    }
+
     var guard = 0;
+    var hit = null;
     while (guard++ < 80) {
-      var h = findCalendarHeader();
-      if (!h) return false;
+      headers = findCalendarHeaders();
+      if (!headers.length) return false;
+      hit = matchHeader(headers);
+      if (hit) break;
+      var h = headers[0];
       var diff = (parts.y - h.y) * 12 + (parts.m - h.m);
-      if (diff === 0) break;
       var arrows = findCalendarArrows(h.el);
       var btn = Math.abs(diff) >= 12 ? (diff > 0 ? arrows.nextY : arrows.prevY) : (diff > 0 ? arrows.nextM : arrows.prevM);
       if (!btn) return false;
@@ -257,16 +375,15 @@
       if (h2 && h2.y === h.y && h2.m === h.m) return false; // 点了没反应，防死循环
     }
 
-    if (parts.d) {
-      var h3 = findCalendarHeader();
-      var dayEl = pickDay((h3 && h3.el.closest('[class*="panel"],[class*="dropdown"],[role="dialog"]')) || document.body, parts.d);
-      if (!dayEl) return false;
-      fireMouse(dayEl, 'mouseover');
-      fireMouse(dayEl, 'mousedown');
-      fireMouse(dayEl, 'mouseup');
-      fireMouse(dayEl, 'click');
-      await sleep(100);
-    }
+    var targetDay = parts.d || 1;
+    var dayContainer = (hit && hit.el.closest && hit.el.closest(PICKER_PANEL_SEL)) || document.body;
+    var dayEl = pickDay(dayContainer, targetDay);
+    if (!dayEl) return false;
+    fireMouse(dayEl, 'mouseover');
+    fireMouse(dayEl, 'mousedown');
+    fireMouse(dayEl, 'mouseup');
+    fireMouse(dayEl, 'click');
+    await sleep(100);
 
     var ok = verifyDate(readShown(el), parts);
     if (ok) el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -274,44 +391,88 @@
     return ok;
   }
 
+  // 在触发器或浮层中寻找可输入筛选的搜索框（用于虚拟滚动 / 全国高校类长下拉）
+  function findSearchInput(trigger, panels) {
+    if (trigger && trigger.tagName === 'INPUT' && !trigger.readOnly && !trigger.disabled) return trigger;
+    var scopes = [trigger].concat(panels || []);
+    for (var i = 0; i < scopes.length; i++) {
+      var sc = scopes[i];
+      if (!sc || !sc.querySelectorAll) continue;
+      var ins = sc.querySelectorAll('input');
+      for (var j = 0; j < ins.length; j++) {
+        var inp = ins[j];
+        var tp = (inp.type || 'text').toLowerCase();
+        if (tp === 'hidden' || tp === 'checkbox' || tp === 'radio') continue;
+        if (inp.disabled || inp.readOnly || !visible(inp)) continue;
+        return inp;
+      }
+    }
+    return null;
+  }
+
   /**
-   * 自定义下拉统一入口（含级联/日历）：模拟真人"点开→点选"，写后读回验证。
+   * 自定义下拉统一入口（含搜索筛选/级联/日历）：模拟真人"点开→(输入搜索)→点选"，写后读回验证。
    * 级联（省/市/县）：逐级点击，每轮排除已点过的节点，直到回读匹配。
-   * 日历（出生日期等）：检测到"YYYY年M月"表头后转 driveCalendar。
    * 失败绝不直接写 value —— 那是框架状态错乱、保存报错的根源。
    */
-  async function fillCustomDropdown(el, value) {
+  async function fillCustomDropdown(el, value, opts) {
+    opts = opts || {};
+    var delayMs = typeof opts.delayMs === 'number' ? opts.delayMs : 80;
+    var searchDelayMs = typeof opts.searchDelayMs === 'number' ? opts.searchDelayMs : 220;
+
     el.focus && el.focus();
     fireMouse(el, 'mousedown');
     fireMouse(el, 'mouseup');
     fireMouse(el, 'click');
 
-    var opts = [];
+    var panelOpts = [];
     for (var i = 0; i < 8; i++) {
-      await sleep(80);
-      opts = collectPanelOptions(el);
-      if (opts.length) break;
+      await sleep(delayMs);
+      panelOpts = collectPanelOptions(el);
+      if (panelOpts.length || findCalendarHeader()) break;
     }
 
-    if (!opts.length) {
+    if (!panelOpts.length && !findCalendarHeader()) {
+      var searchOnly = findSearchInput(el, findVisiblePanels(el));
+      if (searchOnly) {
+        typeInto(searchOnly, value);
+        await sleep(searchDelayMs);
+        panelOpts = collectPanelOptions(el);
+      }
+    }
+
+    if (!panelOpts.length && !findCalendarHeader()) {
       // 浮层没出现：若是可编辑输入（自动补全型），退回键入路径并验证
-      if (!el.readOnly) {
+      if (el.tagName === 'INPUT' && !el.readOnly) {
         setNativeValue(el, value);
-        await sleep(80);
+        await sleep(delayMs);
         return shownMatches(readShown(el), value);
       }
       return false;
     }
 
-    // 日期面板：表头是"YYYY年 M月"
+    // 日期面板：支持中文/英文月头、年月面板与双面板
     if (findCalendarHeader()) return driveCalendar(el, value);
 
-    // 普通下拉 or 级联：逐级点选，点击过的节点在后续轮次排除
+    // 普通下拉 or 级联：逐级点选，首轮未命中时尝试搜索框筛选（虚拟滚动列表）
     var clicked = [];
+    var searched = false;
     for (var round = 0; round < 4; round++) {
-      var avail = opts.filter(function (o) { return clicked.indexOf(o.el) < 0; });
+      var avail = panelOpts.filter(function (o) { return clicked.indexOf(o.el) < 0; });
       if (!avail.length) break;
       var idx = matchOption(avail.map(function (o) { return { text: o.text, value: '' }; }), value);
+      if (idx < 0 && !searched) {
+        var searchEl = findSearchInput(el, findVisiblePanels(el));
+        if (searchEl) {
+          searched = true;
+          typeInto(searchEl, value);
+          try { searchEl.dispatchEvent(new Event('compositionend', { bubbles: true })); } catch (e) {}
+          await sleep(searchDelayMs);
+          panelOpts = collectPanelOptions(el);
+          avail = panelOpts.filter(function (o) { return clicked.indexOf(o.el) < 0; });
+          idx = matchOption(avail.map(function (o) { return { text: o.text, value: '' }; }), value);
+        }
+      }
       if (idx < 0) break;
       var target = avail[idx].el;
       clicked.push(target);
@@ -319,14 +480,14 @@
       fireMouse(target, 'mousedown');
       fireMouse(target, 'mouseup');
       fireMouse(target, 'click');
-      await sleep(150);
+      await sleep(Math.max(delayMs, 20));
 
       if (shownMatches(readShown(el), value)) {
         el.dispatchEvent(new Event('change', { bubbles: true }));
         return true;
       }
-      opts = collectPanelOptions(el); // 级联下一列出现
-      if (!opts.length) break;
+      panelOpts = collectPanelOptions(el); // 级联下一列出现
+      if (!panelOpts.length) break;
     }
     closePanel();
     return false;
@@ -582,10 +743,19 @@
     return /添加|新增|增加|^\+$/.test(t);
   }
 
-  // 从某个字段往上找最近的"添加"按钮
-  function findAddButton(fieldEl) {
+  // 从某个字段往上找最近的"添加"按钮（优先使用平台 Adapter 选择器）
+  function findAddButton(fieldEl, adapter) {
     var node = fieldEl;
+    var adapterSel = adapter && adapter.addButtonSelectors && adapter.addButtonSelectors.length
+      ? adapter.addButtonSelectors.join(',') : '';
     for (var level = 0; level < 6 && node && node.nodeType === 1; level++) {
+      if (adapterSel && node.querySelectorAll) {
+        var acands = node.querySelectorAll(adapterSel);
+        for (var a = 0; a < acands.length; a++) {
+          var at = WB.cleanText(acands[a].textContent || '');
+          if (!/附件|简历|文件|照片|证书|作品/.test(at)) return acands[a];
+        }
+      }
       var cands = node.querySelectorAll('button, a, span, div, input[type="button"]');
       for (var i = 0; i < cands.length; i++) {
         if (isAddButton(cands[i])) return cands[i];
@@ -633,7 +803,7 @@
       }
       if (!anchor) continue;
 
-      var btn = findAddButton(anchor);
+      var btn = findAddButton(anchor, opts.adapter);
       if (!btn) continue;
 
       var guard = 0;
@@ -665,6 +835,9 @@
     applyOptionByText: applyOptionByText,
     readCurrentValue: readCurrentValue,
     parseDateParts: parseDateParts,
+    parseCalendarHeaderText: parseCalendarHeaderText,
+    matchMonthText: matchMonthText,
+    findSearchInput: findSearchInput,
     verifyDate: verifyDate,
     shownMatches: shownMatches,
     fillOne: fillOne,

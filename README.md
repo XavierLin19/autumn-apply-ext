@@ -31,6 +31,8 @@ autumn-apply-ext/
 │  ├─ shared/                     基础层：内容脚本 / 弹窗 / 后台共用
 │  │  ├─ normalize.js             文本归一化（全角转半角、去必填噪声、去标点）
 │  │  ├─ dict.js                  中英同义词典 + 区块分组规则
+│  │  ├─ adapters.js              高频招聘平台（北森/Moka/大易/牛客/大厂）声明式适配器
+│  │  ├─ frames.js                多 frame / iframe 扫描与填充结果聚合
 │  │  ├─ schema.js                档案结构 + 示例档案
 │  │  ├─ storage.js               chrome.storage 封装（档案 / 设置 / 站点记忆 / 备份）
 │  │  ├─ matcher.js               五级权重打分（纯函数，核心单测对象）
@@ -61,6 +63,8 @@ autumn-apply-ext/
    ├─ unit-storage.test.js        站点记忆存储单测
    ├─ unit-scanner.test.js        扫描器可见性与指纹隔离单测
    ├─ unit-content.test.js        内容脚本编排与改绑/记值单测
+   ├─ unit-adapters.test.js       平台 Adapter 与高频秋招字段单测
+   ├─ unit-frames.test.js         多 frame / iframe 聚合单测
    ├─ unit-resume.test.js         简历解析单测
    └─ unit-llm.test.js            AI 设置与隐私脱敏单测
 ```
@@ -122,6 +126,8 @@ node tests/unit-filler.test.js     # 填充器选项匹配与级联回读
 node tests/unit-storage.test.js    # 站点记忆存储
 node tests/unit-scanner.test.js    # 扫描器可见性与指纹隔离
 node tests/unit-content.test.js    # 内容脚本编排与改绑/记值
+node tests/unit-adapters.test.js   # 平台 Adapter 与高频秋招字段
+node tests/unit-frames.test.js     # 多 frame / iframe 聚合
 node tests/unit-resume.test.js     # 简历解析（含真实 docx 解压）
 node tests/unit-llm.test.js        # AI 设置与隐私脱敏
 ```
@@ -136,23 +142,21 @@ python3 tests/make-fixture.py      # Windows 可用 python tests/make-fixture.py
 
 ## 七、已知限制（M2 待补）
 
-1. **特殊交互控件**：常规自定义下拉、级联选择器（省市区）与日历面板已支持自动展开与点选回读，但富文本编辑器及部分高度定制化非标组件仍有待补全
+1. **特殊交互控件**：常规自定义下拉（含纯 `div`/`button` 与带搜索筛选的长列表）、级联选择器（省市区）与中英文日历/年月面板已支持自动展开与点选回读，但富文本编辑器及部分高度定制化非标组件仍有待补全
 2. **文件上传**：浏览器禁止 JS 给 `input[type=file]` 赋值，当前标记"需手动操作"。未使用 `debugger` 权限（顶部会常驻调试横条，体验太差）
-3. **iframe 聚合**：当前多 frame 各自响应，取先返回者。正式版需按 frameId 汇总后合并结果
-4. **站点 adapter 配置**尚未实现，目前全靠通用引擎 + 站点记忆
-5. **PDF 简历**暂不支持本地解析，需引入 pdf.js（约 1MB，懒加载）
-6. **`host_permissions` 暂用 `<all_urls>`**（开发期方便）。正式发布前必须改为 `optional_host_permissions`，按站点逐个授权，否则过不了商店审核
-7. 动态行展开未做"行数不再变化即退出"的严格判定，仅限制了最多点 10 次
-8. 本地规则解析只抓强模式字段（手机 / 邮箱 / 日期 / 学历 / GPA / 政治面貌 / CET / 身高体重 / 民族 / 出生地 / 婚姻 / 紧急联系人），经历类内容建议开 AI 或手动补
+3. **跨域嵌套沙箱 iframe**：同源与常规嵌套 iframe 已支持按 `frameId` 扫描、填充与聚合；极少数带严格 `sandbox` 限制的第三方 iframe 若 Chrome 禁止脚本注入则会跳过
+4. **PDF 简历**暂不支持本地解析，需引入 pdf.js（约 1MB，懒加载）
+5. **`host_permissions` 暂用 `<all_urls>`**（开发期方便）。正式发布前必须改为 `optional_host_permissions`，按站点逐个授权，否则过不了商店审核
+6. 本地规则解析只抓强模式字段（手机 / 邮箱 / 日期 / 学历 / GPA / 政治面貌 / CET / 雅思托福 / 身高体重 / 民族 / 出生地 / 婚姻 / 紧急联系人 / 培养方式），经历类内容建议开 AI 或手动补
 
 ---
 
 ## 八、下一步（对应方案文档 M2）
 
-- [ ] 站点 adapter 声明式配置 + 远程 JSON 热更新
-- [x] 自定义下拉 / 级联（省市区）/ 日历面板 适配（点开→逐级/翻页点选→读回验证；富文本仍在列）
+- [x] 站点 adapter 声明式配置（已内置北森 / Moka / 大易 / 牛客 / 字节 / 腾讯 / 阿里 / 华为 / 美团基础适配器）
+- [x] 自定义下拉（含纯 div 触发器与搜索筛选）/ 级联（省市区）/ 中英文及年月日历面板 适配（富文本仍在列）
 - [x] AI 选项语义映射（下拉/单选匹配不上时让模型在备选项里挑，选中后写入站点记忆，下次不再问）
-- [ ] iframe 结果汇总
+- [x] iframe 结果汇总（按 `frameId` 扫描、串行填充并聚合结果）
 - [ ] 引入 pdf.js 支持 PDF 简历本地解析
 - [ ] 权限改为 optional 按站点授权
 

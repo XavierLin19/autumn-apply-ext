@@ -29,10 +29,16 @@
     });
   }
 
+  function activeAdapter() {
+    return (WB.adapters && WB.adapters.getActive && typeof location !== 'undefined')
+      ? WB.adapters.getActive(location.host) : null;
+  }
+
   // 扫描 + 匹配 + 计算重复行序号
   function doScan() {
-    var fields = WB.scanner.scan();
-    WB.matcher.matchAll(fields, { memory: state.memory });
+    var adapter = activeAdapter();
+    var fields = WB.scanner.scan(adapter);
+    WB.matcher.matchAll(fields, { memory: state.memory, adapter: adapter });
     state.fields = fields;
     return fields;
   }
@@ -151,6 +157,7 @@
     var fields = (state.fields && state.fields.length) ? state.fields : doScan();
 
     var expandOpts = Object.assign({}, state.settings, {
+      adapter: activeAdapter(),
       recount: function (group) {
         return WB.filler.countRows(doScan(), group);
       }
@@ -457,8 +464,8 @@
   }
 
   chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
-    // 非顶层 frame 且页面上没有可填字段时，不抢答，避免 iframe 场景抢走响应
-    if (!isTopFrame() && !document.querySelector('input, textarea, select, [contenteditable="true"]')) {
+    // 非顶层 frame 未指定 frameId 且页面上没有可填字段时，不抢答，避免单帧广播场景抢走响应
+    if (!(message && message._frameTargeted) && !isTopFrame() && !document.querySelector('input, textarea, select, [contenteditable="true"], [role="combobox"]')) {
       return false;
     }
     handle(message, sendResponse);

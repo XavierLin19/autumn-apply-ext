@@ -53,6 +53,17 @@
       }
     }
 
+    // 2) 平台声明式 Adapter 专属别名：仅在区块匹配或无区块冲突时生效
+    if (opts.adapter && WB.adapters && WB.adapters.resolveAlias) {
+      var aliasPath = WB.adapters.resolveAlias(opts.adapter, field);
+      if (aliasPath) {
+        var ae = WB.entryOf(aliasPath);
+        if (ae && (!field.sectionGroup || ae.group === field.sectionGroup || ae.group === 'basics' || ae.group === 'skills')) {
+          return { path: ae.path, label: ae.label, group: ae.group, score: 0.95, status: 'auto', source: 'adapter' };
+        }
+      }
+    }
+
     var dict = WB.DICT;
     var best = null;      // 与区块一致的候选（已含区块加分）
     var bestLoose = null; // 跨区块候选，作为兜底

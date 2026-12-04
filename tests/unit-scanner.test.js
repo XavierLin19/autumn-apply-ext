@@ -25,8 +25,14 @@ function makeNode(opts) {
     _rect: opts.rect !== undefined ? opts.rect : { width: 120, height: 28 },
     _labelWrap: opts.labelWrap || null,
     _sectionTitle: opts.sectionTitle || '',
+    _closest: opts._closest || null,
     getAttribute: function (k) { return attrs[k] !== undefined ? attrs[k] : null; },
+    contains: function (other) { return opts._contains ? opts._contains(other) : false; },
     closest: function (sel) {
+      if (node._closest) {
+        const hit = node._closest(sel);
+        if (hit) return hit;
+      }
       if (sel === 'label') return node._labelWrap;
       return null;
     },
@@ -64,7 +70,7 @@ const ctx = {
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 
-['../src/shared/normalize.js', '../src/shared/dict.js', '../src/shared/matcher.js', '../src/content/scanner.js'].forEach(function (f) {
+['../src/shared/normalize.js', '../src/shared/dict.js', '../src/shared/adapters.js', '../src/shared/matcher.js', '../src/content/scanner.js'].forEach(function (f) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f });
 });
 
@@ -138,6 +144,57 @@ const cases = [
       && fields[0].occurrence === 0
       && fields[1].occurrence === 1
       && fields[0].fingerprint === 'education|学校名称||text';
+  }],
+
+  ['scan 支持纯 div[role=combobox] 自定义下拉并自动去重已包含 input 的容器', function () {
+    const divDrop = makeNode({
+      tagName: 'DIV',
+      className: 'ant-select-selector',
+      attrs: { role: 'combobox', 'aria-label': '最高学历' },
+      textContent: '请选择学历'
+    });
+    const innerInp = makeNode({
+      tagName: 'INPUT',
+      type: 'text',
+      attrs: { 'aria-label': '姓名' }
+    });
+    const wrappedDivDrop = makeNode({
+      tagName: 'DIV',
+      className: 'ant-select-selector',
+      attrs: { role: 'combobox', 'aria-label': '姓名' },
+      _contains: function (other) { return other === innerInp; }
+    });
+
+    ctx.document.body = makeNode({
+      tagName: 'BODY',
+      _queryAll: function (sel) {
+        if (sel.indexOf('contenteditable') >= 0) return [innerInp];
+        if (sel.indexOf('role="combobox"') >= 0) return [divDrop, wrappedDivDrop];
+        return [];
+      }
+    });
+
+    const fields = scanner.scan();
+    return fields.length === 2
+      && fields[0].el === innerInp
+      && fields[1].el === divDrop
+      && fields[1].control === 'dropdown';
+  }],
+
+  ['formItemLabel 从 Element / 北森 表单容器提取标签', function () {
+    const labEl = makeNode({ tagName: 'DIV', className: 'phoenix-form-item-label', textContent: '毕业届别' });
+    const box = makeNode({
+      tagName: 'DIV',
+      className: 'phoenix-form-item',
+      _queryAll: function (sel) { return sel.indexOf('phoenix-form-item-label') >= 0 ? [labEl] : []; }
+    });
+    const ctrl = makeNode({
+      tagName: 'DIV',
+      attrs: { role: 'combobox' },
+      _closest: function (sel) { return sel.indexOf('phoenix-form-item') >= 0 ? box : null; }
+    });
+    const beisen = WB.adapters.matchHost('campus.zhiye.com');
+    return scanner.formItemLabel(ctrl, beisen) === '毕业届别';
   }]
 ];
 

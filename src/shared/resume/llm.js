@@ -18,14 +18,15 @@
     '  "basics": {"name":"","gender":"","birthDate":"YYYY-MM-DD","phone":"","email":"","wechat":"",',
     '             "politicalStatus":"","hukou":"","city":"","address":"","selfEvaluation":"",',
     '             "height":"","weight":"","nation":"","birthPlace":"","health":"",',
-    '             "maritalStatus":"","emergencyName":"","emergencyPhone":""},',
-    '  "education": [{"school":"","degree":"","major":"","startDate":"YYYY-MM","endDate":"YYYY-MM","gpa":"","ranking":""}],',
+    '             "maritalStatus":"","emergencyName":"","emergencyPhone":"",',
+    '             "gradYear":"","expectRole":"","expectCity":"","expectSalary":"","availableDate":"","portfolio":""},',
+    '  "education": [{"school":"","college":"","degree":"","studyMode":"","major":"","startDate":"YYYY-MM","endDate":"YYYY-MM","gpa":"","ranking":""}],',
     '  "campus": [{"org":"","role":"","startDate":"YYYY-MM","endDate":"YYYY-MM","description":""}],',
     '  "internships": [{"company":"","department":"","role":"","startDate":"YYYY-MM","endDate":"YYYY-MM","description":""}],',
     '  "projects": [{"name":"","role":"","startDate":"YYYY-MM","endDate":"YYYY-MM","description":""}],',
     '  "awards": [{"name":"","issuer":"","date":"YYYY-MM"}],',
     '  "family": [{"name":"","relation":"","age":"","workplace":"","phone":"","position":""}],',
-    '  "skills": {"languages":"","certificates":"","tools":""}',
+    '  "skills": {"languages":"","cet4":"","cet6":"","ieltsToefl":"","certificates":"","tools":""}',
     '}'
   ].join('\n');
 
@@ -161,7 +162,9 @@
         name: '', gender: '', birthDate: '', phone: '', email: '', wechat: '',
         politicalStatus: '', hukou: '', city: '', address: '', selfEvaluation: '',
         height: '', weight: '', nation: '', birthPlace: '', health: '',
-        maritalStatus: '', emergencyName: '', emergencyPhone: ''
+        maritalStatus: '', emergencyName: '', emergencyPhone: '',
+        gradYear: '', expectRole: '', expectCity: '', expectSalary: '',
+        availableDate: '', portfolio: ''
       }, raw.basics || {}),
       education: Array.isArray(raw.education) ? raw.education : [],
       campus: Array.isArray(raw.campus) ? raw.campus : [],
@@ -169,7 +172,7 @@
       projects: Array.isArray(raw.projects) ? raw.projects : [],
       awards: Array.isArray(raw.awards) ? raw.awards : [],
       family: Array.isArray(raw.family) ? raw.family : [],
-      skills: Object.assign({ languages: '', certificates: '', tools: '' }, raw.skills || {}),
+      skills: Object.assign({ languages: '', cet4: '', cet6: '', ieltsToefl: '', certificates: '', tools: '' }, raw.skills || {}),
       _meta: { source: source, inferred: {} }
     };
     return out;

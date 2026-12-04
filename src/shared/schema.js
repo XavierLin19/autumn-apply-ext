@@ -15,7 +15,9 @@
         name: '', gender: '', birthDate: '', phone: '', email: '', wechat: '',
         politicalStatus: '', hukou: '', city: '', address: '', selfEvaluation: '',
         height: '', weight: '', nation: '', birthPlace: '', health: '',
-        maritalStatus: '', emergencyName: '', emergencyPhone: ''
+        maritalStatus: '', emergencyName: '', emergencyPhone: '',
+        gradYear: '', expectRole: '', expectCity: '', expectSalary: '',
+        availableDate: '', portfolio: ''
       },
       education: [blankEducation()],
       campus: [blankCampus()],
@@ -23,12 +25,12 @@
       projects: [blankProject()],
       awards: [blankAward()],
       family: [blankFamily()],
-      skills: { languages: '', certificates: '', tools: '' }
+      skills: { languages: '', cet4: '', cet6: '', ieltsToefl: '', certificates: '', tools: '' }
     };
   }
 
   function blankEducation() {
-    return { school: '', degree: '', major: '', startDate: '', endDate: '', gpa: '', ranking: '' };
+    return { school: '', college: '', degree: '', studyMode: '', major: '', startDate: '', endDate: '', gpa: '', ranking: '' };
   }
   function blankInternship() {
     return { company: '', department: '', role: '', startDate: '', endDate: '', description: '' };
@@ -70,11 +72,17 @@
       maritalStatus: '未婚',
       emergencyName: '张建国',
       emergencyPhone: '13800004321',
+      gradYear: '2027届',
+      expectRole: '后端开发工程师',
+      expectCity: '上海 / 杭州',
+      expectSalary: '面议',
+      availableDate: '2026-07',
+      portfolio: 'https://github.com/example',
       selfEvaluation: '计算机专业硕士在读，工程能力强，习惯用数据验证方案效果，能承受高强度项目节奏。'
     },
     education: [
-      { school: '同济大学', degree: '硕士', major: '软件工程', startDate: '2024-09', endDate: '2027-06', gpa: '3.8/4.0', ranking: '前 15%' },
-      { school: '南京邮电大学', degree: '本科', major: '计算机科学与技术', startDate: '2020-09', endDate: '2024-06', gpa: '3.6/4.0', ranking: '前 10%' }
+      { school: '同济大学', college: '软件学院', degree: '硕士', studyMode: '全日制统招', major: '软件工程', startDate: '2024-09', endDate: '2027-06', gpa: '3.8/4.0', ranking: '前 15%' },
+      { school: '南京邮电大学', college: '计算机学院', degree: '本科', studyMode: '全日制统招', major: '计算机科学与技术', startDate: '2020-09', endDate: '2024-06', gpa: '3.6/4.0', ranking: '前 10%' }
     ],
     campus: [
       {
@@ -114,6 +122,9 @@
     ],
     skills: {
       languages: 'CET-6 580 分，可无障碍阅读英文技术文档',
+      cet4: '610',
+      cet6: '580',
+      ieltsToefl: '',
       certificates: '计算机技术与软件专业技术资格（中级）',
       tools: 'Java / Go / Python；MySQL、Redis、Kafka；Docker、Kubernetes'
     }

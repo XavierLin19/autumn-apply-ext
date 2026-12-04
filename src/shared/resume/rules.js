@@ -216,7 +216,9 @@
         name: '', gender: '', birthDate: '', phone: '', email: '', wechat: '',
         politicalStatus: '', hukou: '', city: '', address: '', selfEvaluation: '',
         height: '', weight: '', nation: '', birthPlace: '', health: '',
-        maritalStatus: '', emergencyName: '', emergencyPhone: ''
+        maritalStatus: '', emergencyName: '', emergencyPhone: '',
+        gradYear: '', expectRole: '', expectCity: '', expectSalary: '',
+        availableDate: '', portfolio: ''
       },
       education: [],
       campus: [],
@@ -224,7 +226,7 @@
       projects: [],
       awards: [],
       family: [],
-      skills: { languages: '', certificates: '', tools: '' },
+      skills: { languages: '', cet4: '', cet6: '', ieltsToefl: '', certificates: '', tools: '' },
       _meta: { source: 'rules', inferred: {} }
     };
   }
@@ -259,6 +261,8 @@
     b.maritalStatus = first(RE.marital, all) || '';
     b.emergencyName = first(RE.emergencyName, all) || '';
     b.emergencyPhone = first(RE.emergencyPhone, all) || '';
+    b.expectRole = first(/(?:求职意向|意向岗位|期望岗位)\s*[:：]\s*([^\n|｜,，;；]{2,24})/, all) || '';
+    b.portfolio = first(/(https?:\/\/(?:github\.com|gitee\.com)\/[^\s,，;；)]+)/i, all) || '';
 
     // 两个民族正则都只有 1 个捕获组（民族名），统一取 m[1]
     var nationM = all.match(RE.nation) || all.match(RE.nationBare);
@@ -271,9 +275,13 @@
 
     if (school || degree) {
       var range = parseDateRange(first(RE.dateRange, edu) || '');
+      var college = first(/([^\s,，。;；\d]{2,12}学院)/, edu) || '';
+      if (college && college === school) college = '';
       draft.education.push({
         school: school,
+        college: college,
         degree: degree,
+        studyMode: /全日制/.test(edu) ? '全日制统招' : '',
         major: '',
         startDate: range.start,
         endDate: range.end,
@@ -344,6 +352,16 @@
     var toefl = all.match(RE.toefl);
     if (toefl) langs.push('托福 ' + toefl[1]);
     draft.skills.languages = langs.join('，');
+
+    var cet4M = all.match(/(?:CET-?4|英语四级|大学英语四级)\s*[:：]?\s*(\d{3})?/i);
+    var cet6M = all.match(/(?:CET-?6|英语六级|大学英语六级)\s*[:：]?\s*(\d{3})?/i);
+    draft.skills.cet4 = cet4M ? (cet4M[1] || '通过') : '';
+    draft.skills.cet6 = cet6M ? (cet6M[1] || '通过') : '';
+    draft.skills.ieltsToefl = [
+      ielts ? '雅思 ' + ielts[1] : '',
+      toefl ? '托福 ' + toefl[1] : ''
+    ].filter(Boolean).join('，');
+
     draft.skills.tools = sk ? sk.split('\n').slice(0, 6).join('；').slice(0, 200) : '';
     draft.skills.certificates = '';
 

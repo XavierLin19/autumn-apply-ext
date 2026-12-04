@@ -33,6 +33,7 @@
   var CONTENT_FILES = [
     'src/shared/normalize.js',
     'src/shared/dict.js',
+    'src/shared/adapters.js',
     'src/shared/schema.js',
     'src/shared/storage.js',
     'src/shared/matcher.js',
@@ -42,14 +43,17 @@
     'src/content/index.js'
   ];
 
-  // 标签页若在扩展加载/重载之前就打开，内容脚本不存在，需动态补注入
-  function injectContentScripts(tabId) {
+  // 标签页若在扩展加载/重载之前就打开，内容脚本不存在，需按 frameIds 动态补注入
+  function injectContentScripts(tabId, frameIds) {
     return new Promise(function (resolve, reject) {
       if (!chrome.scripting || !chrome.scripting.executeScript) {
         return reject(new Error('当前浏览器不支持动态注入，请刷新页面（F5）'));
       }
+      var target = (frameIds && frameIds.length)
+        ? { tabId: tabId, frameIds: frameIds }
+        : { tabId: tabId, allFrames: true };
       chrome.scripting.executeScript({
-        target: { tabId: tabId, allFrames: true },
+        target: target,
         files: CONTENT_FILES
       }, function () {
         if (chrome.runtime.lastError) {
@@ -60,11 +64,31 @@
     });
   }
 
-  function ping(tabId) {
-    return new Promise(function (resolve) {
-      chrome.tabs.sendMessage(tabId, { type: 'WB_PING' }, function (res) {
-        if (chrome.runtime.lastError) return resolve(false);
-        resolve(!!(res && res.ready));
+  // 探测标签页内全部可访问的 frame（含 iframe），并自动给未就绪的 frame 补注入脚本
+  function discoverAndEnsureFrames(tabId) {
+    if (!chrome.scripting || !chrome.scripting.executeScript) {
+      return Promise.resolve([0]);
+    }
+    return new Promise(function (resolve, reject) {
+      chrome.scripting.executeScript({
+        target: { tabId: tabId, allFrames: true },
+        func: function () { return !!(globalThis.WB && globalThis.WB.content); }
+      }, function (results) {
+        if (chrome.runtime.lastError || !results || !results.length) {
+          return reject(new Error('无法访问页面（' + ((chrome.runtime.lastError && chrome.runtime.lastError.message) || '受限页面') + '），请切换到招聘网站页面'));
+        }
+        var allIds = [];
+        var missing = [];
+        results.forEach(function (r) {
+          var fid = typeof r.frameId === 'number' ? r.frameId : 0;
+          allIds.push(fid);
+          if (!r.result) missing.push(fid);
+        });
+        allIds.sort(function (a, b) { return a === 0 ? -1 : b === 0 ? 1 : a - b; });
+        if (!missing.length) return resolve(allIds);
+        injectContentScripts(tabId, missing).then(function () {
+          resolve(allIds);
+        }, reject);
       });
     });
   }
@@ -77,30 +101,33 @@
     });
   }
 
-  function sendTab(type, payload, retried) {
+  function withTab() {
     return currentTab().then(function (tab) {
       if (!tab || !tab.id) throw new Error('没有可用的标签页');
       try {
         state.host = tab.url ? new URL(tab.url).host : '';
       } catch (e) { state.host = ''; }
-      var msg = { type: type };
-      Object.keys(payload || {}).forEach(function (k) { msg[k] = payload[k]; });
-      return new Promise(function (resolve, reject) {
-        chrome.tabs.sendMessage(tab.id, msg, function (res) {
-          var lastErr = chrome.runtime.lastError;
-          if (lastErr) {
-            // 内容脚本不存在（标签页早于扩展打开）→ 注入后重试一次
-            if (!retried && /receiving end|establish/i.test(lastErr.message || '')) {
-              return injectContentScripts(tab.id).then(function () {
-                return sendTab(type, payload, true);
-              }).then(resolve, reject);
-            }
-            return reject(new Error('页面未就绪：请刷新页面（F5）后重试'));
+      return tab;
+    });
+  }
+
+  function sendFrame(tabId, frameId, type, payload, retried) {
+    var msg = { type: type, _frameTargeted: true };
+    Object.keys(payload || {}).forEach(function (k) { msg[k] = payload[k]; });
+    return new Promise(function (resolve, reject) {
+      chrome.tabs.sendMessage(tabId, msg, { frameId: frameId }, function (res) {
+        var lastErr = chrome.runtime.lastError;
+        if (lastErr) {
+          if (!retried && /receiving end|establish/i.test(lastErr.message || '')) {
+            return injectContentScripts(tabId, [frameId]).then(function () {
+              return sendFrame(tabId, frameId, type, payload, true);
+            }).then(resolve, reject);
           }
-          if (!res) return reject(new Error('页面无响应，请刷新页面后重试'));
-          if (!res.ok) return reject(new Error(res.error || '操作失败'));
-          resolve(res);
-        });
+          return reject(new Error('页面未就绪：请刷新页面（F5）后重试'));
+        }
+        if (!res) return reject(new Error('页面无响应，请刷新页面后重试'));
+        if (!res.ok) return reject(new Error(res.error || '操作失败'));
+        resolve(res);
       });
     });
   }
@@ -299,17 +326,49 @@
     });
   }
 
+  function fieldByUid(uid) {
+    for (var i = 0; i < state.fields.length; i++) {
+      if (state.fields[i].id === uid) return state.fields[i];
+    }
+    return null;
+  }
+
+  function targetOf(uid) {
+    var f = fieldByUid(uid);
+    if (f) return { frameId: typeof f.frameId === 'number' ? f.frameId : 0, rawId: f.rawId || uid };
+    var idx = String(uid).indexOf(':');
+    if (idx > 0) return { frameId: parseInt(uid.slice(0, idx), 10) || 0, rawId: uid.slice(idx + 1) };
+    return { frameId: 0, rawId: uid };
+  }
+
   function onScan() {
     if (state.busy) return;
     setBusy(true);
-    setHint('正在扫描页面字段…');
-    sendTab('WB_SCAN').then(function (res) {
-      state.fields = res.fields || [];
+    setHint('正在扫描页面及 iframe 字段…');
+    withTab().then(function (tab) {
+      return discoverAndEnsureFrames(tab.id).then(function (frameIds) {
+        return Promise.all(frameIds.map(function (fid) {
+          return sendFrame(tab.id, fid, 'WB_SCAN').then(function (res) {
+            return { ok: true, frameId: fid, fields: res.fields || [] };
+          }).catch(function (err) {
+            return { ok: false, frameId: fid, error: err };
+          });
+        }));
+      });
+    }).then(function (items) {
+      var okItems = items.filter(function (x) { return x.ok; });
+      if (!okItems.length && items[0] && items[0].error) throw items[0].error;
+      var merged = WB.frames.mergeScanResponses(okItems);
+      state.fields = merged.fields;
       state.results = {};
       refreshAll();
-      var s = res.stats || {};
-      if (!s.total) setHint('这个页面没有找到可填的表单控件。', 'warn');
-      else setHint('识别到 ' + s.total + ' 个字段：' + (s.auto || 0) + ' 个可直接填，' + (s.confirm || 0) + ' 个待确认。');
+      var s = merged.stats;
+      if (!s.total) setHint('这个页面（含 iframe）没有找到可填的表单控件。', 'warn');
+      else {
+        setHint('识别到 ' + s.total + ' 个字段' +
+          (merged.iframeFieldCount ? '（含 iframe 内 ' + merged.iframeFieldCount + ' 个）' : '') +
+          '：' + (s.auto || 0) + ' 个可直接填，' + (s.confirm || 0) + ' 个待确认。');
+      }
     }).catch(function (err) {
       setHint(err.message, 'err');
     }).then(function () { setBusy(false); });
@@ -320,17 +379,31 @@
     if (!state.fields.length) { setHint('请先点「扫描」。', 'warn'); return; }
     setBusy(true);
     setHint('正在填充…');
-    sendTab('WB_FILL', { options: { force: false } }).then(function (res) {
-      var p = res.payload || {};
-      state.fields = p.fields || state.fields;
+    withTab().then(function (tab) {
+      var frameIds = WB.frames.uniqueFrameIds(state.fields);
+      if (!frameIds.length) frameIds = [0];
+      // 按 frame 顺序串行填充，避免全局弹层/焦点冲突
+      var seq = Promise.resolve([]);
+      frameIds.forEach(function (fid) {
+        seq = seq.then(function (acc) {
+          return sendFrame(tab.id, fid, 'WB_FILL', { options: { force: false } }).then(function (res) {
+            acc.push({ frameId: fid, payload: res.payload || {} });
+            return acc;
+          });
+        });
+      });
+      return seq;
+    }).then(function (framePayloads) {
+      var merged = WB.frames.mergeFillResponses(state.fields, framePayloads);
+      state.fields = merged.fields;
       state.results = {};
-      (p.results || []).forEach(function (r) { state.results[r.id] = r; });
+      merged.results.forEach(function (r) { state.results[r.id] = r; });
       refreshAll();
-      var okCount = (p.results || []).filter(function (r) { return r.ok; }).length;
-      var pendingCount = (p.results || []).filter(function (r) { return r.pending; }).length;
-      var aiCount = (p.results || []).filter(function (r) { return r.ok && r.source === 'ai'; }).length;
+      var okCount = merged.results.filter(function (r) { return r.ok; }).length;
+      var pendingCount = merged.results.filter(function (r) { return r.pending; }).length;
+      var aiCount = merged.results.filter(function (r) { return r.ok && r.source === 'ai'; }).length;
       setHint('已填入 ' + okCount + ' 个字段' +
-        (p.added ? '，自动展开了 ' + p.added + ' 行' : '') +
+        (merged.added ? '，自动展开了 ' + merged.added + ' 行' : '') +
         (pendingCount ? '，另有 ' + pendingCount + ' 个待确认项可点右侧「填充」确认' : '') +
         (aiCount ? '，其中 ' + aiCount + ' 个由 AI 语义匹配选中（字段上标了"AI 语义匹配"）' : '') +
         '。红色项可手动处理后点「记值」。');
@@ -344,32 +417,59 @@
     if (!state.fields.length) { setHint('请先点「扫描」。', 'warn'); return; }
     setBusy(true);
     setHint('正在调用 AI 补全未识别字段…');
-    sendTab('WB_AI_MATCH').then(function (res) {
-      state.fields = res.fields || state.fields;
+    withTab().then(function (tab) {
+      var frameIds = WB.frames.uniqueFrameIds(state.fields, function (f) {
+        return f.status !== 'auto' || !f.path;
+      });
+      if (!frameIds.length) return [];
+      return Promise.all(frameIds.map(function (fid) {
+        return sendFrame(tab.id, fid, 'WB_AI_MATCH').then(function (res) {
+          return { frameId: fid, res: res };
+        });
+      }));
+    }).then(function (arr) {
+      var totalApplied = 0;
+      arr.forEach(function (item) {
+        if (item.res && Array.isArray(item.res.fields)) {
+          state.fields = WB.frames.replaceFrameFields(state.fields, item.frameId, item.res.fields);
+        }
+        totalApplied += (item.res && item.res.applied) || 0;
+      });
       state.results = {};
       refreshAll();
-      if (!res.applied) setHint('AI 没能匹配到更多字段，可以手动点右侧「填充」逐项处理。', 'warn');
-      else setHint('AI 补上了 ' + res.applied + ' 个字段，仍需你点「填充」确认后才会写入（确认结果会记住，下次不用再问）。');
+      if (!totalApplied) setHint('AI 没能匹配到更多字段，可以手动修改下拉映射或点右侧「填充」逐项处理。', 'warn');
+      else setHint('AI 补上了 ' + totalApplied + ' 个字段，仍需你点「填充」确认后才会写入（确认结果会记住，下次不用再问）。');
     }).catch(function (err) {
       setHint(err.message, 'err');
     }).then(function () { setBusy(false); });
   }
 
   function fillOne(id) {
-    sendTab('WB_FILL_ONE', { id: id }).then(function (res) {
-      if (res && res.fields) state.fields = res.fields;
+    var t = targetOf(id);
+    withTab().then(function (tab) {
+      return sendFrame(tab.id, t.frameId, 'WB_FILL_ONE', { id: t.rawId });
+    }).then(function (res) {
+      if (res && Array.isArray(res.fields)) {
+        state.fields = WB.frames.replaceFrameFields(state.fields, t.frameId, res.fields);
+      }
       if (res && res.result) {
-        state.results[id] = res.result;
+        var tagged = Object.assign({}, res.result, { frameId: t.frameId, rawId: t.rawId, id: id });
+        state.results[id] = tagged;
         refreshAll();
-        if (res.result.ok) setHint('已填入并记住该字段映射。');
-        else setHint(res.result.reason || '填充未成功', 'warn');
+        if (tagged.ok) setHint('已填入并记住该字段映射。');
+        else setHint(tagged.reason || '填充未成功', 'warn');
       }
     }).catch(function (err) { setHint(err.message, 'err'); });
   }
 
   function remapField(id, path) {
-    sendTab('WB_REMAP', { id: id, path: path }).then(function (res) {
-      if (res && res.fields) state.fields = res.fields;
+    var t = targetOf(id);
+    withTab().then(function (tab) {
+      return sendFrame(tab.id, t.frameId, 'WB_REMAP', { id: t.rawId, path: path });
+    }).then(function (res) {
+      if (res && Array.isArray(res.fields)) {
+        state.fields = WB.frames.replaceFrameFields(state.fields, t.frameId, res.fields);
+      }
       delete state.results[id];
       refreshAll();
       setHint(path ? '已更新字段映射并记住到当前网站，可点「填充」写入。' : '已取消该字段映射。');
@@ -377,10 +477,15 @@
   }
 
   function learnValue(id) {
-    sendTab('WB_LEARN_VALUE', { id: id }).then(function (res) {
-      if (res && res.fields) state.fields = res.fields;
+    var t = targetOf(id);
+    withTab().then(function (tab) {
+      return sendFrame(tab.id, t.frameId, 'WB_LEARN_VALUE', { id: t.rawId });
+    }).then(function (res) {
+      if (res && Array.isArray(res.fields)) {
+        state.fields = WB.frames.replaceFrameFields(state.fields, t.frameId, res.fields);
+      }
       if (res && res.result) {
-        state.results[id] = res.result;
+        state.results[id] = Object.assign({}, res.result, { frameId: t.frameId, rawId: t.rawId, id: id });
         refreshAll();
         setHint('已记住你的选项选择，下次访问同站将自动选中。');
       }
@@ -421,14 +526,10 @@
   /* ---------- 事件绑定 ---------- */
 
   document.addEventListener('DOMContentLoaded', function () {
-    // 初始化链路：加载档案 -> 首次渲染 -> 检查页面脚本（旧标签页自动补注入）
+    // 初始化链路：加载档案 -> 首次渲染 -> 探测全部 frame 并按需补注入
     loadProfiles();
-    currentTab().then(function (tab) {
-      if (!tab || !tab.id) return;
-      return ping(tab.id).then(function (alive) {
-        if (alive) return;
-        return injectContentScripts(tab.id);
-      });
+    withTab().then(function (tab) {
+      return discoverAndEnsureFrames(tab.id);
     }).catch(function () { /* 静默：某些页面（chrome:// 等）本来就不能注入 */ });
 
     $('btnScan').addEventListener('click', onScan);
@@ -455,7 +556,13 @@
     });
 
     $('btnClear').addEventListener('click', function () {
-      sendTab('WB_CLEAR').then(function () { setHint('已清除页面标记。'); })
+      withTab().then(function (tab) {
+        var frameIds = WB.frames.uniqueFrameIds(state.fields);
+        if (!frameIds.length) frameIds = [0];
+        return Promise.all(frameIds.map(function (fid) {
+          return sendFrame(tab.id, fid, 'WB_CLEAR').catch(function () {});
+        }));
+      }).then(function () { setHint('已清除页面标记。'); })
         .catch(function () { setHint('清除标记失败。', 'err'); });
     });
   });

@@ -5,25 +5,35 @@
 
   var SKIP_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
   var SELECTOR = 'input, textarea, select, [contenteditable="true"]';
+  var CUSTOM_DROPDOWN_SEL = '[role="combobox"], [aria-haspopup="listbox"], .ant-select-selector, .el-select__wrapper, .el-cascader, .ivu-select-selection, .select2-selection, .next-select, .mtd-select';
+  var FORM_ITEM_SEL = '.ant-form-item, .el-form-item, .ivu-form-item, .next-form-item, .mtd-form-item, .t-form__item, .form-item, .form-group';
+  var FORM_LABEL_SEL = '.ant-form-item-label, .el-form-item__label, .ivu-form-item-label, .next-form-item-label, .mtd-form-item-label, .t-form__label, label';
 
-  // 常见 UI 库的下拉类 class 特征（ant/element/iview/uView/select2 等）
-  var DROPDOWN_CLASS = /(ant-select|el-select|ivu-select|u-select|select2|selectpicker|combobox|cascader|treeselect|autosuggest)/i;
+  // 常见 UI 库的下拉类 class 特征（ant/element/iview/uView/select2/Moka/北森/飞书 等）
+  var DROPDOWN_CLASS = /(ant-select|ant-picker|el-select|el-date-editor|el-cascader|ivu-select|u-select|select2|selectpicker|next-select|mtd-select|sd-Select|phoenix-select|atsx-select|combobox|cascader|treeselect|autosuggest)/i;
 
   /**
-   * 自定义下拉识别：外观是输入框、交互靠点选的控件。
+   * 自定义下拉识别：外观是输入框或纯 div/button、交互靠点选的控件。
    * 这类控件直接写 value 框架状态不会更新，必须走"点开浮层→点选项"流程。
    * 信号：role/aria-haspopup、UI 库 class、"请选择"占位符（中文表单强信号）
    */
   function looksLikeDropdown(el) {
-    var role = el.getAttribute('role') || '';
-    var hint = el.getAttribute('aria-haspopup') || '';
+    var role = (el.getAttribute && el.getAttribute('role')) || '';
+    var hint = (el.getAttribute && el.getAttribute('aria-haspopup')) || '';
     if (role === 'combobox' || role === 'listbox') return true;
     if (hint === 'listbox' || hint === 'menu' || hint === 'true') return true;
     var cls = '';
     if (el.className && typeof el.className === 'string') cls = el.className;
     else if (el.className && el.className.baseVal !== undefined) cls = el.className.baseVal;
+    var tag = (el.tagName || '').toLowerCase();
     var ro = el.readOnly === true;
-    var ph = el.getAttribute('placeholder') || '';
+    var ph = (el.getAttribute && el.getAttribute('placeholder')) || '';
+    if (tag !== 'input') {
+      if (DROPDOWN_CLASS.test(cls)) return true;
+      var txt = WB.cleanText(el.textContent || '');
+      if (txt && txt.length <= 24 && /^\s*请选择/.test(txt)) return true;
+      return false;
+    }
     if (ro && (DROPDOWN_CLASS.test(cls) || /^\s*请选择/.test(ph))) return true;
     // 非只读但占位符是"请选择"：几乎都是选择器而非自由输入
     if (!ro && /^\s*请选择/.test(ph)) return true;
@@ -44,6 +54,7 @@
       return 'text';
     }
     if (el.isContentEditable) return 'contenteditable';
+    if (looksLikeDropdown(el)) return 'dropdown';
     return 'text';
   }
 
@@ -54,8 +65,14 @@
   // 标题类元素的候选选择器。老式网申（ASP.NET 等）常用 b/span/div 而非 h1-h6
   var HEAD_SEL = 'h1,h2,h3,h4,h5,h6,legend,th,caption,.section-title,.form-title,.panel-title,[class*="title"],b,strong';
 
+  function mergeSel(base, extraList) {
+    if (!extraList || !extraList.length) return base;
+    return base + ',' + extraList.join(',');
+  }
+
   // 向上找区块标题：fieldset>legend、section 的标题子元素、前一个标题兄弟
-  function findSectionText(el) {
+  function findSectionText(el, adapter) {
+    var headSel = mergeSel(HEAD_SEL, adapter && adapter.sectionSelectors);
     var node = el;
     var fallback = '';
     for (var level = 0; level < 8 && node && node.nodeType === 1; level++) {
@@ -65,7 +82,7 @@
         if (lg) return textOf(lg);
       }
       // 容器内的第一个标题元素
-      var heads = node.querySelectorAll ? node.querySelectorAll(HEAD_SEL) : [];
+      var heads = node.querySelectorAll ? node.querySelectorAll(headSel) : [];
       for (var i = 0; i < heads.length; i++) {
         var t = textOf(heads[i]);
         if (t && t.length <= 30 && WB.groupOfSectionText(t)) return t;
@@ -107,7 +124,25 @@
     return { text: joined, kind: joined.length <= 20 ? 'label' : 'neighbor' };
   }
 
-  function labelText(el) {
+  // UI 框架表单项标签（Ant Design / Element / Moka / 北森等常见 div+label 结构）
+  function formItemLabel(el, adapter) {
+    if (!el || !el.closest) return '';
+    var itemSel = mergeSel(FORM_ITEM_SEL, adapter && adapter.formItemSelectors);
+    var box = el.closest(itemSel);
+    if (!box || !box.querySelectorAll) return '';
+    var labelSel = mergeSel(FORM_LABEL_SEL, adapter && adapter.labelSelectors);
+    var labs = box.querySelectorAll(labelSel);
+    for (var i = 0; i < labs.length; i++) {
+      var lab = labs[i];
+      if (lab === el) continue;
+      if (lab.contains && lab.contains(el)) continue;
+      var t = textOf(lab);
+      if (t && t.length <= 30) return t;
+    }
+    return '';
+  }
+
+  function labelText(el, adapter) {
     var out = [];
     if (el.id) {
       var lab = document.querySelector('label[for="' + el.id.replace(/"/g, '\\"') + '"]');
@@ -126,6 +161,8 @@
     }
     var wrapped = el.closest ? el.closest('label') : null;
     if (wrapped) out.push(textOf(wrapped));
+    var fi = formItemLabel(el, adapter);
+    if (fi) out.push(fi);
     var ph = el.getAttribute ? el.getAttribute('placeholder') : '';
     if (ph) out.push(ph);
     // 去重后拼接
@@ -137,10 +174,10 @@
     }).join(' ');
   }
 
-  function buildField(el, index) {
+  function buildField(el, index, adapter) {
     var control = controlType(el);
-    var label = WB.clip(labelText(el), 60);
-    var sectionText = WB.clip(findSectionText(el), 30);
+    var label = WB.clip(labelText(el, adapter), 60);
+    var sectionText = WB.clip(findSectionText(el, adapter), 30);
     var sectionGroup = WB.groupOfSectionText(sectionText);
 
     var attrs = [];
@@ -226,25 +263,49 @@
     return true;
   }
 
-  function collect(rootNode, out) {
+  function collect(rootNode, out, adapter, seen) {
+    seen = seen || [];
     var nodes = rootNode.querySelectorAll(SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (el.disabled) continue;
       if (!isVisible(el)) continue;
       if (el.tagName === 'INPUT' && SKIP_TYPES.indexOf((el.type || '').toLowerCase()) >= 0) continue;
-      out.push(buildField(el, out.length));
+      seen.push(el);
+      out.push(buildField(el, out.length, adapter));
     }
+
+    // 第二轮：扫描纯 div/button 触发的自定义下拉（排除已包含原生 input 的外层容器）
+    var ddSel = mergeSel(CUSTOM_DROPDOWN_SEL, adapter && adapter.dropdownSelectors);
+    var ddNodes = rootNode.querySelectorAll(ddSel);
+    for (var d = 0; d < ddNodes.length; d++) {
+      var dd = ddNodes[d];
+      if (dd.disabled || (dd.getAttribute && dd.getAttribute('aria-disabled') === 'true')) continue;
+      if (!isVisible(dd)) continue;
+      var dup = false;
+      for (var k = 0; k < seen.length; k++) {
+        var s = seen[k];
+        if (s === dd || (dd.contains && dd.contains(s)) || (s.contains && s.contains(dd))) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+      seen.push(dd);
+      out.push(buildField(dd, out.length, adapter));
+    }
+
     // 穿透 Shadow DOM
     var all = rootNode.querySelectorAll('*');
     for (var j = 0; j < all.length; j++) {
-      if (all[j].shadowRoot) collect(all[j].shadowRoot, out);
+      if (all[j].shadowRoot) collect(all[j].shadowRoot, out, adapter, seen);
     }
     return out;
   }
 
-  function scan() {
-    var fields = collect(document.body || document.documentElement, []);
+  function scan(adapter) {
+    if (!adapter && WB.adapters && WB.adapters.getActive) adapter = WB.adapters.getActive();
+    var fields = collect(document.body || document.documentElement, [], adapter, []);
     // DOM 顺序即视觉顺序，重复行按出现次序编号
     return fields;
   }
@@ -272,6 +333,7 @@
     scan: scan,
     serialize: serialize,
     findSectionText: findSectionText,
+    formItemLabel: formItemLabel,
     controlType: controlType,
     makeFingerprint: makeFingerprint,
     isVisible: isVisible

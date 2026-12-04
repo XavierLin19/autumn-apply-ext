@@ -28,6 +28,7 @@
       "js": [
         "src/shared/normalize.js",
         "src/shared/dict.js",
+        "src/shared/adapters.js",
         "src/shared/schema.js",
         "src/shared/storage.js",
         "src/shared/matcher.js",

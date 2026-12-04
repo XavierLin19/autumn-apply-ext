@@ -6,10 +6,13 @@ const vm = require('vm');
 const ctx = {
   console,
   setTimeout,
+  window: {},
   HTMLInputElement: { prototype: {} },
   HTMLTextAreaElement: { prototype: {} },
   HTMLSelectElement: { prototype: {} },
-  Event: function (type, opts) { this.type = type; this.bubbles = !!(opts && opts.bubbles); }
+  Event: function (type, opts) { this.type = type; this.bubbles = !!(opts && opts.bubbles); },
+  MouseEvent: function (type, opts) { this.type = type; this.bubbles = !!(opts && opts.bubbles); },
+  KeyboardEvent: function (type, opts) { this.type = type; this.key = opts && opts.key; }
 };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
@@ -111,6 +114,98 @@ const cases = [
       recount: function () { return rows; }
     });
     return rows === 3 && res.added === 2;
+  }],
+
+  /* ---- 日历面板表头与月份识别 ---- */
+  ['parseCalendarHeaderText：兼容中文、英文月份与纯年份年月面板', function () {
+    const cn = WB.filler.parseCalendarHeaderText('2026年 9月', false);
+    const en1 = WB.filler.parseCalendarHeaderText('May 2026', false);
+    const en2 = WB.filler.parseCalendarHeaderText('2024 Sep', false);
+    const iso = WB.filler.parseCalendarHeaderText('2025-06', false);
+    const yrOut = WB.filler.parseCalendarHeaderText('2026年', false);
+    const yrIn = WB.filler.parseCalendarHeaderText('2026年', true);
+    return cn && cn.mode === 'day' && cn.y === 2026 && cn.m === 9
+      && en1 && en1.mode === 'day' && en1.y === 2026 && en1.m === 5
+      && en2 && en2.mode === 'day' && en2.y === 2024 && en2.m === 9
+      && iso && iso.mode === 'day' && iso.y === 2025 && iso.m === 6
+      && yrOut === null
+      && yrIn && yrIn.mode === 'month' && yrIn.y === 2026;
+  }],
+
+  ['matchMonthText：兼容 9月 / 九月 / Sep / September', function () {
+    return WB.filler.matchMonthText('9月', 9)
+      && WB.filler.matchMonthText('09月', 9)
+      && WB.filler.matchMonthText('九月', 9)
+      && WB.filler.matchMonthText('Sep', 9)
+      && WB.filler.matchMonthText('September', 9)
+      && !WB.filler.matchMonthText('十月', 9);
+  }],
+
+  /* ---- 搜索型 / 虚拟滚动自定义下拉 ---- */
+  ['fillCustomDropdown：首轮未命中时向搜索框输入关键词筛选后再点选', async function () {
+    let keyword = '';
+    let shown = '请选择学校';
+    const searchInp = {
+      nodeType: 1, tagName: 'INPUT', type: 'text', disabled: false, readOnly: false,
+      value: '', offsetWidth: 120, offsetHeight: 28,
+      getClientRects: function () { return [{ width: 120, height: 28 }]; },
+      dispatchEvent: function (ev) { if (ev.type === 'input') keyword = searchInp.value; }
+    };
+    function makeOpt(txt) {
+      return {
+        nodeType: 1, tagName: 'LI', textContent: txt, offsetWidth: 120, offsetHeight: 24, children: [],
+        getClientRects: function () { return [{ width: 120, height: 24 }]; },
+        closest: function () { return null; },
+        contains: function (o) { return o === this; },
+        dispatchEvent: function (ev) { if (ev.type === 'click') shown = txt; }
+      };
+    }
+    const panel = {
+      nodeType: 1, tagName: 'DIV', offsetWidth: 200, offsetHeight: 200,
+      getClientRects: function () { return [{ width: 200, height: 200 }]; },
+      contains: function () { return false; },
+      querySelectorAll: function (sel) {
+        if (sel === 'input') return [searchInp];
+        if (keyword === '同济大学') return [makeOpt('同济大学')];
+        return [makeOpt('北京大学'), makeOpt('清华大学')];
+      }
+    };
+    const trigger = {
+      nodeType: 1, tagName: 'DIV', readOnly: false, offsetWidth: 160, offsetHeight: 32,
+      getClientRects: function () { return [{ width: 160, height: 32 }]; },
+      getAttribute: function () { return ''; },
+      contains: function () { return false; },
+      querySelectorAll: function () { return []; },
+      dispatchEvent: function () {},
+      focus: function () {},
+      get textContent() { return shown; }
+    };
+    ctx.document = {
+      body: trigger,
+      querySelectorAll: function (sel) {
+        if (sel.indexOf('listbox') >= 0) return [panel];
+        return [];
+      },
+      dispatchEvent: function () {}
+    };
+
+    const ok = await WB.filler.fillCustomDropdown(trigger, '同济大学', { delayMs: 1, searchDelayMs: 1 });
+    return ok && keyword === '同济大学' && shown === '同济大学';
+  }],
+
+  ['findAddButton：优先匹配平台 Adapter 的添加按钮选择器', function () {
+    const adapterBtn = { nodeType: 1, tagName: 'SPAN', textContent: '再加一段' };
+    const parent = {
+      nodeType: 1,
+      parentElement: null,
+      querySelectorAll: function (sel) {
+        if (sel.indexOf('phoenix-add-btn') >= 0) return [adapterBtn];
+        return [];
+      }
+    };
+    const anchor = { nodeType: 1, parentElement: parent, querySelectorAll: function () { return []; } };
+    const hit = WB.filler.findAddButton(anchor, { addButtonSelectors: ['.phoenix-add-btn'] });
+    return hit === adapterBtn;
   }],
 
   /* ---- 读取当前页面手工选中的值（记值用） ---- */
