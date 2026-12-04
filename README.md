@@ -59,6 +59,8 @@ autumn-apply-ext/
    ├─ unit-matcher.test.js        匹配器单测
    ├─ unit-filler.test.js         填充器选项匹配与回读单测
    ├─ unit-storage.test.js        站点记忆存储单测
+   ├─ unit-scanner.test.js        扫描器可见性与指纹隔离单测
+   ├─ unit-content.test.js        内容脚本编排与改绑/记值单测
    ├─ unit-resume.test.js         简历解析单测
    └─ unit-llm.test.js            AI 设置与隐私脱敏单测
 ```
@@ -118,6 +120,8 @@ autumn-apply-ext/
 node tests/unit-matcher.test.js    # 字段识别
 node tests/unit-filler.test.js     # 填充器选项匹配与级联回读
 node tests/unit-storage.test.js    # 站点记忆存储
+node tests/unit-scanner.test.js    # 扫描器可见性与指纹隔离
+node tests/unit-content.test.js    # 内容脚本编排与改绑/记值
 node tests/unit-resume.test.js     # 简历解析（含真实 docx 解压）
 node tests/unit-llm.test.js        # AI 设置与隐私脱敏
 ```

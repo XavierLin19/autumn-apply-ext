@@ -136,6 +136,14 @@
 
   /* ---------- 站点记忆 ---------- */
 
+  var memLocks = {};
+  function withMemoryLock(host, fn) {
+    var prev = memLocks[host] || Promise.resolve();
+    var next = prev.then(fn, fn);
+    memLocks[host] = next.then(function () {}, function () {});
+    return next;
+  }
+
   function getMemory(host) {
     if (!host) return Promise.resolve({});
     return get(K.memory(host)).then(function (res) { return res[K.memory(host)] || {}; });
@@ -143,11 +151,14 @@
 
   function memorize(host, fingerprint, path, sectionGroup) {
     if (!host || !fingerprint || !path) return Promise.resolve();
-    return getMemory(host).then(function (mem) {
-      mem[fingerprint] = { path: path, section: sectionGroup || '', at: Date.now() };
-      var payload = {};
-      payload[K.memory(host)] = mem;
-      return set(payload);
+    return withMemoryLock(host, function () {
+      return getMemory(host).then(function (mem) {
+        var prev = mem[fingerprint] || {};
+        mem[fingerprint] = Object.assign({}, prev, { path: path, section: sectionGroup || '', at: Date.now() });
+        var payload = {};
+        payload[K.memory(host)] = mem;
+        return set(payload);
+      });
     });
   }
 
@@ -157,15 +168,50 @@
    */
   function memorizeValue(host, fingerprint, optionText, sourceValue) {
     if (!host || !fingerprint || !optionText) return Promise.resolve();
-    return getMemory(host).then(function (mem) {
-      var rec = mem[fingerprint] || {};
-      rec.option = optionText;
-      rec.optValue = String(sourceValue === undefined || sourceValue === null ? '' : sourceValue);
-      rec.at = Date.now();
-      mem[fingerprint] = rec;
-      var payload = {};
-      payload[K.memory(host)] = mem;
-      return set(payload);
+    return withMemoryLock(host, function () {
+      return getMemory(host).then(function (mem) {
+        var rec = mem[fingerprint] || {};
+        rec.option = optionText;
+        rec.optValue = String(sourceValue === undefined || sourceValue === null ? '' : sourceValue);
+        rec.at = Date.now();
+        mem[fingerprint] = rec;
+        var payload = {};
+        payload[K.memory(host)] = mem;
+        return set(payload);
+      });
+    });
+  }
+
+  /**
+   * 批量写入站点记忆（合并已有字段，避免并发写互相覆盖或抹掉 option/optValue）
+   * entries: [{ fingerprint, path?, sectionGroup?, option?, optValue? }]
+   */
+  function memorizeBatch(host, entries) {
+    if (!host || !Array.isArray(entries) || !entries.length) return Promise.resolve();
+    return withMemoryLock(host, function () {
+      return getMemory(host).then(function (mem) {
+        var now = Date.now();
+        var changed = false;
+        entries.forEach(function (it) {
+          if (!it || !it.fingerprint) return;
+          var prev = mem[it.fingerprint] || {};
+          var next = Object.assign({}, prev, { at: now });
+          if (it.path) {
+            next.path = it.path;
+            next.section = it.sectionGroup || prev.section || '';
+          }
+          if (it.option) {
+            next.option = it.option;
+            next.optValue = String(it.optValue === undefined || it.optValue === null ? '' : it.optValue);
+          }
+          mem[it.fingerprint] = next;
+          changed = true;
+        });
+        if (!changed) return;
+        var payload = {};
+        payload[K.memory(host)] = mem;
+        return set(payload);
+      });
     });
   }
 
@@ -180,7 +226,10 @@
   }
 
   function clearMemory(host) {
-    return remove(K.memory(host));
+    if (!host) return Promise.resolve();
+    return withMemoryLock(host, function () {
+      return remove(K.memory(host));
+    });
   }
 
   /* ---------- 备份导出 / 导入 ---------- */
@@ -236,6 +285,7 @@
     getMemory: getMemory,
     memorize: memorize,
     memorizeValue: memorizeValue,
+    memorizeBatch: memorizeBatch,
     rememberedOption: rememberedOption,
     clearMemory: clearMemory,
     exportAll: exportAll,

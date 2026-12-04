@@ -3,26 +3,31 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-// 用内存版 chrome.storage.local 顶替扩展 API
+// 用异步内存版 chrome.storage.local 顶替扩展 API（模拟真实异步时序以检验并发锁）
 const bucket = {};
 const ctx = {
   console,
+  setTimeout,
   chrome: {
     storage: {
       local: {
         get: function (keys, cb) {
           const arr = Array.isArray(keys) ? keys : [keys];
           const out = {};
-          arr.forEach(function (k) { if (bucket[k] !== undefined) out[k] = bucket[k]; });
-          cb(out);
+          arr.forEach(function (k) { if (bucket[k] !== undefined) out[k] = JSON.parse(JSON.stringify(bucket[k])); });
+          setTimeout(function () { cb(out); }, 4);
         },
         set: function (obj, cb) {
-          Object.keys(obj).forEach(function (k) { bucket[k] = obj[k]; });
-          cb && cb();
+          setTimeout(function () {
+            Object.keys(obj).forEach(function (k) { bucket[k] = JSON.parse(JSON.stringify(obj[k])); });
+            cb && cb();
+          }, 4);
         },
         remove: function (key, cb) {
-          delete bucket[key];
-          cb && cb();
+          setTimeout(function () {
+            delete bucket[key];
+            cb && cb();
+          }, 4);
         }
       }
     }
@@ -63,6 +68,48 @@ t('记忆值不影响原有字段映射记忆', function () {
     return storage.getMemory('a.com');
   }).then(function (mem) {
     return mem.fp3.path === 'basics.nation' && mem.fp3.option === '汉族';
+  });
+});
+
+t('先记选项再 memorize 字段映射，不覆盖已有 option/optValue', function () {
+  return storage.memorizeValue('a.com', 'fp4', '大学本科（统招）', '本科').then(function () {
+    return storage.memorize('a.com', 'fp4', 'education.degree', 'education');
+  }).then(function () {
+    return storage.getMemory('a.com');
+  }).then(function (mem) {
+    return mem.fp4.path === 'education.degree'
+      && mem.fp4.option === '大学本科（统招）'
+      && mem.fp4.optValue === '本科';
+  });
+});
+
+t('memorizeBatch 批量写入多个字段且保留已有属性', function () {
+  return storage.memorizeValue('b.com', 'fpA', '中共党员', '党员').then(function () {
+    return storage.memorizeBatch('b.com', [
+      { fingerprint: 'fpA', path: 'basics.politicalStatus', sectionGroup: 'basics' },
+      { fingerprint: 'fpB', path: 'basics.name', sectionGroup: 'basics' }
+    ]);
+  }).then(function () {
+    return storage.getMemory('b.com');
+  }).then(function (mem) {
+    return mem.fpA.path === 'basics.politicalStatus'
+      && mem.fpA.option === '中共党员'
+      && mem.fpB.path === 'basics.name';
+  });
+});
+
+t('同站并发 memorize 与 memorizeValue 不丢失任何一条写入', function () {
+  return Promise.all([
+    storage.memorize('race.com', 'fp1', 'basics.name', 'basics'),
+    storage.memorize('race.com', 'fp2', 'basics.phone', 'basics'),
+    storage.memorizeValue('race.com', 'fp1', '张明远', '张明远'),
+    storage.memorize('race.com', 'fp3', 'basics.email', 'basics')
+  ]).then(function () {
+    return storage.getMemory('race.com');
+  }).then(function (mem) {
+    return mem.fp1 && mem.fp1.path === 'basics.name' && mem.fp1.option === '张明远'
+      && mem.fp2 && mem.fp2.path === 'basics.phone'
+      && mem.fp3 && mem.fp3.path === 'basics.email';
   });
 });
 

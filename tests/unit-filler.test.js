@@ -3,7 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const ctx = { console };
+const ctx = {
+  console,
+  setTimeout,
+  HTMLInputElement: { prototype: {} },
+  HTMLTextAreaElement: { prototype: {} },
+  HTMLSelectElement: { prototype: {} },
+  Event: function (type, opts) { this.type = type; this.bubbles = !!(opts && opts.bubbles); }
+};
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 
@@ -75,16 +82,69 @@ const cases = [
   }],
   ['级联回读：不匹配返回 false', function () {
     return !WB.filler.shownMatches('江苏省 / 南京市', '浙江省杭州市');
+  }],
+
+  /* ---- 动态行展开行数保护 ---- */
+  ['动态行展开：点击后行数不增加时立即退出（不空转到 10 次）', async function () {
+    let clicks = 0;
+    const btn = { tagName: 'BUTTON', textContent: '添加教育经历', click: function () { clicks += 1; } };
+    const parent = { nodeType: 1, querySelectorAll: function () { return [btn]; }, parentElement: null };
+    const anchorEl = { nodeType: 1, querySelectorAll: function () { return []; }, parentElement: parent };
+    const fields = [{ sectionGroup: 'education', occurrence: 0, el: anchorEl }];
+    const profile = { education: [{ school: 'A' }, { school: 'B' }, { school: 'C' }] };
+    const res = await WB.filler.expandRows(fields, profile, {
+      delayMs: 1,
+      recount: function () { return 1; }
+    });
+    return clicks === 1 && res.added === 0;
+  }],
+
+  ['动态行展开：行数随点击增长时精确展开到档案条数', async function () {
+    let rows = 1;
+    const btn = { tagName: 'BUTTON', textContent: '添加', click: function () { rows += 1; } };
+    const parent = { nodeType: 1, querySelectorAll: function () { return [btn]; }, parentElement: null };
+    const anchorEl = { nodeType: 1, querySelectorAll: function () { return []; }, parentElement: parent };
+    const fields = [{ sectionGroup: 'education', occurrence: 0, el: anchorEl }];
+    const profile = { education: [{ school: 'A' }, { school: 'B' }, { school: 'C' }] };
+    const res = await WB.filler.expandRows(fields, profile, {
+      delayMs: 1,
+      recount: function () { return rows; }
+    });
+    return rows === 3 && res.added === 2;
+  }],
+
+  /* ---- 读取当前页面手工选中的值（记值用） ---- */
+  ['readCurrentValue：读取 select 选中文本并忽略占位项', function () {
+    const sel = {
+      tagName: 'SELECT',
+      selectedIndex: 1,
+      options: [{ textContent: '请选择', value: '' }, { textContent: '大学本科（统招）', value: 'ug' }]
+    };
+    const emptySel = {
+      tagName: 'SELECT',
+      selectedIndex: 0,
+      options: [{ textContent: '请选择', value: '' }]
+    };
+    return WB.filler.readCurrentValue({ control: 'select', el: sel }) === '大学本科（统招）'
+      && WB.filler.readCurrentValue({ control: 'select', el: emptySel }) === '';
+  }],
+
+  ['readCurrentValue：读取自定义下拉显示值并忽略占位提示', function () {
+    const el1 = { tagName: 'INPUT', value: '无党派群众人士', getAttribute: function () { return ''; } };
+    const el2 = { tagName: 'INPUT', value: '请选择政治面貌', getAttribute: function () { return ''; } };
+    return WB.filler.readCurrentValue({ control: 'dropdown', el: el1 }) === '无党派群众人士'
+      && WB.filler.readCurrentValue({ control: 'dropdown', el: el2 }) === '';
   }]
 ];
 
 let failed = 0;
-cases.forEach(function (c) {
-  let ok = false;
-  try { ok = !!c[1](); } catch (e) { ok = false; console.log('  ERROR', e.message); }
-  if (!ok) failed += 1;
-  console.log((ok ? 'pass  ' : 'FAIL  ') + c[0]);
-});
-
-console.log('\n通过 ' + (cases.length - failed) + '/' + cases.length + '，失败 ' + failed);
-process.exit(failed ? 1 : 0);
+(async function () {
+  for (const c of cases) {
+    let ok = false;
+    try { ok = !!(await c[1]()); } catch (e) { ok = false; console.log('  ERROR', e.message); }
+    if (!ok) failed += 1;
+    console.log((ok ? 'pass  ' : 'FAIL  ') + c[0]);
+  }
+  console.log('\n通过 ' + (cases.length - failed) + '/' + cases.length + '，失败 ' + failed);
+  process.exit(failed ? 1 : 0);
+})();

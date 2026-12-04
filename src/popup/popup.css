@@ -74,18 +74,29 @@ body {
 .row:last-child { border-bottom: none; }
 .row .lbl { flex: 1; min-width: 0; }
 .row .lbl .n1 { font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .lbl .n2 { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .lbl .n2 { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 11px; color: var(--faint); }
+.row .sec { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+.row .map-sel {
+  flex: 1; min-width: 0; max-width: 175px; height: 22px;
+  border: 1px solid var(--border); border-radius: 5px;
+  padding: 0 4px; font-size: 11px; font-family: inherit;
+  color: var(--muted); background: var(--soft); cursor: pointer;
+}
+.row .map-sel:focus { outline: 1px solid var(--primary); color: var(--text); background: #fff; }
 .row .tag { font-size: 11px; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 .tag.ok { background: #E1F5EE; color: var(--ok); }
 .tag.confirm { background: #FAEEDA; color: var(--confirm); }
 .tag.ignore { background: #F1EFE8; color: #5F5E5A; }
 .tag.fail { background: #FCEBEB; color: var(--fail); }
+.row .acts { display: flex; gap: 4px; flex: none; }
 .row .act {
   min-width: 44px; height: 28px; padding: 0 8px;
   border: 1px solid var(--border); border-radius: 6px; background: #fff;
   font-size: 12px; font-family: inherit; color: var(--primary); cursor: pointer;
 }
 .row .act:hover { background: var(--primary-soft); }
+.row .act.sub { color: var(--confirm); }
+.row .act.sub:hover { background: #FAEEDA; }
 
 .empty { padding: 24px 0; text-align: center; color: var(--faint); font-size: 12.5px; }
 

@@ -35,7 +35,8 @@
       var r = byId[f.id];
       if (!r) return;
       if (r.ok) mark(f.el, 'ok');
-      else if (r.reason === '未识别' || r.reason === '选项未匹配到' || r.reason && r.reason.indexOf('写入失败') === 0) mark(f.el, 'fail');
+      else if (r.pending) mark(f.el, 'confirm');
+      else if (r.reason === '未识别' || (r.reason && /未匹配|未能选中|写入失败/.test(r.reason))) mark(f.el, 'fail');
       else mark(f.el, 'skip');
     });
   }

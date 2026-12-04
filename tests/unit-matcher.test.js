@@ -83,6 +83,15 @@ const cases = [
     const r = match([{ text: '联系方式', kind: 'label' }], 'basics', { memory: { fp: { path: 'basics.email' } } });
     return r.path === 'basics.email' && r.score === 1 && r.source === 'memory';
   }],
+  ['带区块前缀的指纹在同标签跨区块时不串记忆', function () {
+    const mem = {
+      'education|开始时间||text': { path: 'education.startDate' },
+      'internships|开始时间||text': { path: 'internships.startDate' }
+    };
+    const rEdu = WB.matcher.matchField({ cues: [{ text: '开始时间', kind: 'label' }], sectionGroup: 'education', fingerprint: 'education|开始时间||text' }, { memory: mem });
+    const rInt = WB.matcher.matchField({ cues: [{ text: '开始时间', kind: 'label' }], sectionGroup: 'internships', fingerprint: 'internships|开始时间||text' }, { memory: mem });
+    return rEdu.path === 'education.startDate' && rInt.path === 'internships.startDate';
+  }],
 
   ['身高 -> basics.height', function () {
     return match([{ text: '身高', kind: 'label' }], 'basics').path === 'basics.height';

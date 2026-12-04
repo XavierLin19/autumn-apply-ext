@@ -390,6 +390,57 @@
     return false;
   }
 
+  /**
+   * 读取用户当前在网页里手动选好/填好的值（用于「记值」功能）。
+   * 占位提示语（"请选择..."）视为空值。
+   */
+  function readCurrentValue(field) {
+    if (!field || !field.el) return '';
+    var el = field.el;
+    var tag = (el.tagName || '').toLowerCase();
+
+    if (field.control === 'select' || tag === 'select') {
+      var idx = typeof el.selectedIndex === 'number' ? el.selectedIndex : -1;
+      var opt = idx >= 0 && el.options ? el.options[idx] : null;
+      if (!opt) return '';
+      var t = WB.cleanText(opt.textContent || '');
+      if (!t || /^(请选择|请输入|select)/i.test(t)) return '';
+      if (!opt.value && /^(请选择|请输入|select|--)/i.test(t)) return '';
+      return t;
+    }
+
+    if (field.control === 'radio') {
+      var name = el.getAttribute && el.getAttribute('name');
+      var group = name && typeof document !== 'undefined' && document.querySelectorAll
+        ? Array.prototype.slice.call(document.querySelectorAll('input[name="' + name.replace(/"/g, '\\"') + '"]'))
+        : [el];
+      for (var i = 0; i < group.length; i++) {
+        if (group[i].checked) {
+          var lab = group[i].closest ? group[i].closest('label') : null;
+          return WB.cleanText((lab && lab.textContent) || group[i].value || '');
+        }
+      }
+      return '';
+    }
+
+    if (field.control === 'checkbox') {
+      if (!el.checked) return '';
+      var cbLab = el.closest ? el.closest('label') : null;
+      return WB.cleanText((cbLab && cbLab.textContent) || el.value || '');
+    }
+
+    if (field.control === 'dropdown') {
+      var shown = readShown(el);
+      return /^(请选择|请输入|select)/i.test(shown) ? '' : shown;
+    }
+
+    if (field.control === 'contenteditable') {
+      return WB.cleanText(el.textContent || '');
+    }
+
+    return WB.cleanText(el.value || '');
+  }
+
   function clickChoice(field, value) {
     var el = field.el;
     var name = el.getAttribute && el.getAttribute('name');
@@ -476,21 +527,21 @@
           var okSel = setNativeSelect(el, value);
           return okSel
             ? { id: id, ok: true, reason: '已选择', value: value }
-            : { id: id, ok: false, reason: '选项未匹配到', value: value };
+            : { id: id, ok: false, reason: '选项未匹配，可手动选后点「记值」', value: value };
         }
         case 'dropdown': {
           // 自定义下拉：只走点选流程，绝不直接写 value（会导致框架状态错乱、保存报错）
           var okDd = await fillCustomDropdown(el, value);
           return okDd
             ? { id: id, ok: true, reason: '已选择', value: value }
-            : { id: id, ok: false, reason: '下拉未能选中该值，请手动选择后点此项记忆', value: value };
+            : { id: id, ok: false, reason: '未能选中，请手动选择后点「记值」', value: value };
         }
         case 'radio':
         case 'checkbox': {
           var okRc = clickChoice(field, value);
           return okRc
             ? { id: id, ok: true, reason: '已选中', value: value }
-            : { id: id, ok: false, reason: '选项未匹配到', value: value };
+            : { id: id, ok: false, reason: '选项未匹配，可手动选后点「记值」', value: value };
         }
         case 'contenteditable':
           setContentEditable(el, value);
@@ -550,11 +601,19 @@
 
   /**
    * 展开动态行：档案里该分组有 N 条，表单里只有 M 行时，点 (N-M) 次"添加"
-   * 双重保护：最多点 10 次 + 行数不再变化时立即退出
+   * 双重保护：最多点 10 次 + 每次点击后重算行数，行数不再变化时立即退出
    */
   async function expandRows(fields, profile, opts) {
     opts = opts || {};
     if (opts.expandRows === false) return { added: 0 };
+
+    var delayMs = typeof opts.delayMs === 'number' ? opts.delayMs : 150;
+    var recount = typeof opts.recount === 'function' ? opts.recount : (
+      WB.scanner && WB.matcher ? function (group) {
+        var scanned = WB.matcher.matchAll(WB.scanner.scan(), {});
+        return countRows(scanned, group);
+      } : null
+    );
 
     var groups = ['education', 'campus', 'internships', 'projects', 'awards', 'family'];
     var added = 0;
@@ -577,14 +636,20 @@
       var btn = findAddButton(anchor);
       if (!btn) continue;
 
-      var clicks = need - have;
       var guard = 0;
-      while (clicks > 0 && guard < 10) {
+      while (have < need && guard < 10) {
         btn.click();
-        await sleep(150);
-        added += 1;
-        clicks -= 1;
+        await sleep(delayMs);
         guard += 1;
+        if (recount) {
+          var next = recount(group);
+          if (next <= have) break;
+          added += (next - have);
+          have = next;
+        } else {
+          added += 1;
+          have += 1;
+        }
       }
     }
     return { added: added };
@@ -598,6 +663,7 @@
     fillCustomDropdown: fillCustomDropdown,
     readOptions: readOptions,
     applyOptionByText: applyOptionByText,
+    readCurrentValue: readCurrentValue,
     parseDateParts: parseDateParts,
     verifyDate: verifyDate,
     shownMatches: shownMatches,

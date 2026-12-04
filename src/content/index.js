@@ -46,6 +46,16 @@
     return s;
   }
 
+  function recomputeOccurrences(fields) {
+    var counter = {};
+    fields.forEach(function (f) {
+      if (!f.match || !f.match.path) { f.occurrence = 0; return; }
+      var ck = (f.sectionGroup || '_') + '|' + f.match.path;
+      f.occurrence = counter[ck] || 0;
+      counter[ck] = (counter[ck] || 0) + 1;
+    });
+  }
+
   // AI 选项语义映射：本地文本匹配失败的下拉/单选，把"标签+备选项+档案值"发一次模型选下标
   async function aiMapValues(fields, results, profile) {
     var byId = {};
@@ -98,6 +108,7 @@
     if (!res || !res.ok || !res.map) return 0;
 
     var applied = 0;
+    var optEntries = [];
     for (var k = 0; k < items.length; k++) {
       var it = items[k];
       var idx = res.map[it.id];
@@ -115,9 +126,20 @@
       }
       // 记住"这个档案值 → 该站这个选项"，下次同站直接命中，不必再问 AI
       if (location.host && field && field.fingerprint) {
-        WB.storage.memorizeValue(location.host, field.fingerprint, text, it.value);
+        optEntries.push({
+          fingerprint: field.fingerprint,
+          option: text,
+          optValue: String(it.value === undefined || it.value === null ? '' : it.value)
+        });
+        state.memory[field.fingerprint] = Object.assign({}, state.memory[field.fingerprint] || {}, {
+          option: text,
+          optValue: String(it.value === undefined || it.value === null ? '' : it.value)
+        });
       }
       applied += 1;
+    }
+    if (location.host && optEntries.length) {
+      await WB.storage.memorizeBatch(location.host, optEntries);
     }
     return applied;
   }
@@ -128,15 +150,26 @@
     opts = opts || {};
     var fields = (state.fields && state.fields.length) ? state.fields : doScan();
 
-    var exp = await WB.filler.expandRows(fields, state.profile, state.settings);
+    var expandOpts = Object.assign({}, state.settings, {
+      recount: function (group) {
+        return WB.filler.countRows(doScan(), group);
+      }
+    });
+    var exp = await WB.filler.expandRows(fields, state.profile, expandOpts);
     if (exp.added > 0) fields = doScan(); // DOM 变了，重新扫描匹配
 
     var results = [];
     for (var i = 0; i < fields.length; i++) {
       var f = fields[i];
-      if (opts.force !== true && (!f.match || f.match.status === 'ignore')) {
-        results.push({ id: f.id, ok: false, skipped: true, reason: '未识别' });
-        continue;
+      if (opts.force !== true) {
+        if (!f.match || !f.match.path || f.match.status === 'ignore') {
+          results.push({ id: f.id, ok: false, skipped: true, reason: '未识别' });
+          continue;
+        }
+        if (f.match.status !== 'auto') {
+          results.push({ id: f.id, ok: false, skipped: true, pending: true, reason: '待确认' });
+          continue;
+        }
       }
       // 带上该站这个字段记住过的选项文本（档案值没变才生效）
       var memRec = (state.memory || {})[f.fingerprint] || {};
@@ -154,18 +187,28 @@
 
     WB.overlay.apply(fields, results);
 
-    // 用户实际接受（填充成功）的映射写入站点记忆，下次访问同站直接命中
+    // 用户实际接受（填充成功）的映射批量写入站点记忆（合并已有字段，保留 option/optValue）
     var host = location.host || '';
-    results.forEach(function (r) {
-      if (!r.ok) return;
-      for (var i = 0; i < fields.length; i++) {
-        if (fields[i].id !== r.id) continue;
-        if (fields[i].match && fields[i].match.path && host) {
-          WB.storage.memorize(host, fields[i].fingerprint, fields[i].match.path, fields[i].sectionGroup);
-        }
-        break;
-      }
-    });
+    if (host) {
+      var byId = {};
+      fields.forEach(function (f) { byId[f.id] = f; });
+      var memEntries = [];
+      results.forEach(function (r) {
+        if (!r.ok) return;
+        var f = byId[r.id];
+        if (!f || !f.match || !f.match.path || !f.fingerprint) return;
+        memEntries.push({
+          fingerprint: f.fingerprint,
+          path: f.match.path,
+          sectionGroup: f.sectionGroup
+        });
+        state.memory[f.fingerprint] = Object.assign({}, state.memory[f.fingerprint] || {}, {
+          path: f.match.path,
+          section: f.sectionGroup || ''
+        });
+      });
+      if (memEntries.length) await WB.storage.memorizeBatch(host, memEntries);
+    }
 
     return {
       fields: WB.scanner.serialize(fields),
@@ -220,11 +263,121 @@
           if (state.fields[i].id === message.id) { target = state.fields[i]; break; }
         }
         if (!target) return { ok: false, error: '字段已失效，请重新扫描' };
-        var r = await WB.filler.fillOne(target, state.profile, { force: true });
+        var memRec = (state.memory || {})[target.fingerprint] || {};
+        var forValue = String(WB.filler.resolveValue(state.profile, target.match && target.match.path, target.occurrence) || '');
+        var remembered = (memRec.option && String(memRec.optValue || '') === forValue) ? memRec.option : '';
+        var r = await WB.filler.fillOne(target, state.profile, {
+          force: true,
+          rememberedOption: remembered,
+          rememberedFor: forValue
+        });
+        if (r.ok && target.match && target.match.path) {
+          target.match.status = 'auto';
+          target.match.source = 'memory';
+          target.match.score = 1;
+          if (location.host && target.fingerprint) {
+            await WB.storage.memorize(location.host, target.fingerprint, target.match.path, target.sectionGroup);
+            state.memory[target.fingerprint] = Object.assign({}, state.memory[target.fingerprint] || {}, {
+              path: target.match.path,
+              section: target.sectionGroup || ''
+            });
+          }
+        }
         WB.overlay.apply(state.fields, [r]);
-        return { ok: true, result: r };
+        return {
+          ok: true,
+          result: r,
+          fields: WB.scanner.serialize(state.fields),
+          stats: summarize(state.fields)
+        };
       }).then(sendResponse).catch(function (err) {
         sendResponse({ ok: false, error: err && err.message ? err.message : '填充失败' });
+      });
+      return;
+    }
+
+    if (type === 'WB_REMAP') {
+      loadContext().then(async function () {
+        var target = null;
+        for (var i = 0; i < state.fields.length; i++) {
+          if (state.fields[i].id === message.id) { target = state.fields[i]; break; }
+        }
+        if (!target) return { ok: false, error: '字段已失效，请重新扫描' };
+        var path = message.path || '';
+        if (!path) {
+          target.match = { path: '', label: '', group: target.sectionGroup || '', score: 0, status: 'ignore', source: 'none' };
+        } else {
+          var entry = WB.entryOf(path);
+          if (!entry) return { ok: false, error: '无效的字段路径：' + path };
+          target.match = { path: entry.path, label: entry.label, group: entry.group, score: 1, status: 'auto', source: 'memory' };
+          if (location.host && target.fingerprint) {
+            await WB.storage.memorize(location.host, target.fingerprint, entry.path, target.sectionGroup);
+            state.memory[target.fingerprint] = Object.assign({}, state.memory[target.fingerprint] || {}, {
+              path: entry.path,
+              section: target.sectionGroup || ''
+            });
+          }
+        }
+        recomputeOccurrences(state.fields);
+        WB.overlay.clear();
+        WB.overlay.markPending(state.fields);
+        return {
+          ok: true,
+          fields: WB.scanner.serialize(state.fields),
+          stats: summarize(state.fields)
+        };
+      }).then(sendResponse).catch(function (err) {
+        sendResponse({ ok: false, error: err && err.message ? err.message : '改绑失败' });
+      });
+      return;
+    }
+
+    if (type === 'WB_LEARN_VALUE') {
+      loadContext().then(async function () {
+        var target = null;
+        for (var i = 0; i < state.fields.length; i++) {
+          if (state.fields[i].id === message.id) { target = state.fields[i]; break; }
+        }
+        if (!target) return { ok: false, error: '字段已失效，请重新扫描' };
+        if (!target.match || !target.match.path) {
+          return { ok: false, error: '请先为该字段选择映射目标' };
+        }
+        var picked = WB.filler.readCurrentValue(target);
+        if (!picked) {
+          return { ok: false, error: '页面该字段当前为空，请先在网页里手动选好值再点「记值」' };
+        }
+        var srcVal = WB.filler.resolveValue(state.profile, target.match.path, target.occurrence);
+        if (!srcVal) {
+          return { ok: false, error: '当前档案中该字段无值，无法建立选项记忆' };
+        }
+        target.match.status = 'auto';
+        target.match.source = 'memory';
+        target.match.score = 1;
+        if (location.host && target.fingerprint) {
+          await WB.storage.memorizeBatch(location.host, [{
+            fingerprint: target.fingerprint,
+            path: target.match.path,
+            sectionGroup: target.sectionGroup,
+            option: picked,
+            optValue: String(srcVal)
+          }]);
+          state.memory[target.fingerprint] = Object.assign({}, state.memory[target.fingerprint] || {}, {
+            path: target.match.path,
+            section: target.sectionGroup || '',
+            option: picked,
+            optValue: String(srcVal)
+          });
+        }
+        var r = { id: target.id, ok: true, reason: '已记住：' + picked, value: picked, source: 'memory' };
+        WB.overlay.apply(state.fields, [r]);
+        return {
+          ok: true,
+          result: r,
+          fields: WB.scanner.serialize(state.fields),
+          stats: summarize(state.fields)
+        };
+      }).then(sendResponse).catch(function (err) {
+        sendResponse({ ok: false, error: err && err.message ? err.message : '记忆失败' });
       });
       return;
     }
@@ -275,13 +428,7 @@
           });
 
           // 重新计算重复行序号
-          var counter = {};
-          fields.forEach(function (f) {
-            if (!f.match || !f.match.path) { f.occurrence = 0; return; }
-            var ck = (f.sectionGroup || '_') + '|' + f.match.path;
-            f.occurrence = counter[ck] || 0;
-            counter[ck] = (counter[ck] || 0) + 1;
-          });
+          recomputeOccurrences(fields);
 
           WB.overlay.clear();
           WB.overlay.markPending(fields);
@@ -318,5 +465,5 @@
     return true; // 保持异步响应通道
   });
 
-  WB.content = { state: state, doScan: doScan, doFill: doFill };
+  WB.content = { state: state, doScan: doScan, doFill: doFill, handle: handle };
 })(globalThis);

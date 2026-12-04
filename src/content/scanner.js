@@ -157,11 +157,12 @@
     if (nc && nc.text) cues.push(nc);
     if (attrs.length) cues.push({ text: attrs.join(' '), kind: 'attrs' });
 
-    var fingerprint = [
-      WB.normalize(label || (nc && nc.text) || ''),
-      WB.normalize((el.getAttribute && el.getAttribute('name')) || ''),
+    var fingerprint = makeFingerprint(
+      sectionGroup,
+      label || (nc && nc.text) || '',
+      (el.getAttribute && el.getAttribute('name')) || '',
       control
-    ].join('|');
+    );
 
     return {
       id: 'f' + index,
@@ -177,16 +178,65 @@
     };
   }
 
-  function collect(root, out) {
-    var nodes = root.querySelectorAll(SELECTOR);
+  function makeFingerprint(sectionGroup, label, name, control) {
+    return [
+      sectionGroup || '_',
+      WB.normalize(label || ''),
+      WB.normalize(name || ''),
+      control || 'text'
+    ].join('|');
+  }
+
+  function hasBox(node) {
+    if (!node || typeof node.getClientRects !== 'function') return true;
+    var rects = node.getClientRects();
+    if (!rects || !rects.length) return false;
+    if (typeof node.getBoundingClientRect === 'function') {
+      var r = node.getBoundingClientRect();
+      return r.width > 0 || r.height > 0;
+    }
+    return true;
+  }
+
+  // 过滤不可见/折叠标签页里的隐藏控件，避免污染统计或顶偏 occurrence 序号
+  function isVisible(el) {
+    if (!el || el.hidden === true) return false;
+    var cur = el;
+    for (var depth = 0; depth < 32 && cur && cur.nodeType === 1; depth++) {
+      if (cur.hidden === true) return false;
+      if (cur.getAttribute && cur.getAttribute('aria-hidden') === 'true') return false;
+      if (cur.style && (cur.style.display === 'none' || cur.style.visibility === 'hidden' || cur.style.visibility === 'collapse')) {
+        return false;
+      }
+      if (typeof root.getComputedStyle === 'function') {
+        try {
+          var cs = root.getComputedStyle(cur);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse')) return false;
+        } catch (e) { /* 忽略非真实 DOM 节点 */ }
+      }
+      cur = cur.parentElement || (cur.parentNode && cur.parentNode.host) || null;
+    }
+    if (!hasBox(el)) {
+      // 常见 UI 库会把原生 radio/checkbox 缩到 0x0，点击区域在包裹它的可见 label 上
+      var isChoice = el.tagName === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox');
+      var wrapLabel = isChoice && el.closest ? el.closest('label') : null;
+      if (wrapLabel && hasBox(wrapLabel)) return true;
+      return false;
+    }
+    return true;
+  }
+
+  function collect(rootNode, out) {
+    var nodes = rootNode.querySelectorAll(SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (el.disabled) continue;
+      if (!isVisible(el)) continue;
       if (el.tagName === 'INPUT' && SKIP_TYPES.indexOf((el.type || '').toLowerCase()) >= 0) continue;
       out.push(buildField(el, out.length));
     }
     // 穿透 Shadow DOM
-    var all = root.querySelectorAll('*');
+    var all = rootNode.querySelectorAll('*');
     for (var j = 0; j < all.length; j++) {
       if (all[j].shadowRoot) collect(all[j].shadowRoot, out);
     }
@@ -218,5 +268,12 @@
     });
   }
 
-  WB.scanner = { scan: scan, serialize: serialize, findSectionText: findSectionText, controlType: controlType };
+  WB.scanner = {
+    scan: scan,
+    serialize: serialize,
+    findSectionText: findSectionText,
+    controlType: controlType,
+    makeFingerprint: makeFingerprint,
+    isVisible: isVisible
+  };
 })(globalThis);

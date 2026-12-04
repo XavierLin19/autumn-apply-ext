@@ -154,9 +154,58 @@
     $('nIgnore').textContent = ignore;
   }
 
+  var GROUP_LABELS = {
+    basics: '基本信息',
+    education: '教育经历',
+    campus: '校园经历',
+    internships: '实习经历',
+    projects: '项目经历',
+    awards: '获奖情况',
+    skills: '技能特长',
+    family: '家庭成员'
+  };
+
+  function buildMapSelect(f) {
+    var sel = document.createElement('select');
+    sel.className = 'map-sel';
+    sel.title = '修改该字段对应的档案项（立即记住到当前网站）';
+
+    var empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = '— 未映射 —';
+    sel.appendChild(empty);
+
+    var groups = {};
+    (WB.DICT || []).forEach(function (e) {
+      if (!groups[e.group]) groups[e.group] = [];
+      groups[e.group].push(e);
+    });
+
+    Object.keys(GROUP_LABELS).forEach(function (g) {
+      var items = groups[g];
+      if (!items || !items.length) return;
+      var og = document.createElement('optgroup');
+      og.label = GROUP_LABELS[g];
+      items.forEach(function (e) {
+        var opt = document.createElement('option');
+        opt.value = e.path;
+        opt.textContent = e.label;
+        if (f.path === e.path) opt.selected = true;
+        og.appendChild(opt);
+      });
+      sel.appendChild(og);
+    });
+
+    sel.value = f.path || '';
+    sel.addEventListener('change', function () {
+      remapField(f.id, sel.value);
+    });
+    return sel;
+  }
+
   function rowOf(f) {
     var r = state.results[f.id];
-    var status = r ? (r.ok ? 'ok' : (r.skipped ? 'ignore' : 'fail')) : f.status;
+    var status = r ? (r.ok ? 'ok' : (r.pending ? 'confirm' : (r.skipped ? 'ignore' : 'fail'))) : f.status;
     var tagText = r ? (r.ok ? (r.reason || '已填') : r.reason) : (
       f.status === 'auto' ? '待填充' : f.status === 'confirm' ? '待确认' : '未识别'
     );
@@ -171,7 +220,14 @@
     n1.textContent = f.label || '(无标签)';
     var n2 = document.createElement('div');
     n2.className = 'n2';
-    n2.textContent = f.sectionText ? f.sectionText + ' · ' + (f.matchLabel || '—') : (f.matchLabel || '—');
+    if (f.sectionText) {
+      var sec = document.createElement('span');
+      sec.className = 'sec';
+      sec.textContent = f.sectionText;
+      sec.title = f.sectionText;
+      n2.appendChild(sec);
+    }
+    n2.appendChild(buildMapSelect(f));
     lbl.appendChild(n1);
     lbl.appendChild(n2);
 
@@ -182,14 +238,30 @@
     row.appendChild(lbl);
     row.appendChild(tag);
 
-    // 待确认 / 未填充的给一个单独填充入口
-    if (!r || !r.ok) {
+    var acts = document.createElement('div');
+    acts.className = 'acts';
+
+    // 有映射且尚未填充成功时，给「填充」按钮（用于确认待确认项或重试）
+    if ((!r || !r.ok) && f.path) {
       var btn = document.createElement('button');
       btn.className = 'act';
       btn.textContent = '填充';
       btn.addEventListener('click', function () { fillOne(f.id); });
-      row.appendChild(btn);
+      acts.appendChild(btn);
     }
+
+    // 选项型控件填充失败时，提供「记值」按钮记住用户在网页上手动选中的选项
+    var isOptionType = f.control === 'select' || f.control === 'dropdown' || f.control === 'radio';
+    if (r && !r.ok && !r.skipped && f.path && isOptionType) {
+      var btnLearn = document.createElement('button');
+      btnLearn.className = 'act sub';
+      btnLearn.textContent = '记值';
+      btnLearn.title = '记住你在网页里手动选好的选项，下次同站自动命中';
+      btnLearn.addEventListener('click', function () { learnValue(f.id); });
+      acts.appendChild(btnLearn);
+    }
+
+    if (acts.children.length) row.appendChild(acts);
     return row;
   }
 
@@ -255,11 +327,13 @@
       (p.results || []).forEach(function (r) { state.results[r.id] = r; });
       refreshAll();
       var okCount = (p.results || []).filter(function (r) { return r.ok; }).length;
+      var pendingCount = (p.results || []).filter(function (r) { return r.pending; }).length;
       var aiCount = (p.results || []).filter(function (r) { return r.ok && r.source === 'ai'; }).length;
       setHint('已填入 ' + okCount + ' 个字段' +
         (p.added ? '，自动展开了 ' + p.added + ' 行' : '') +
+        (pendingCount ? '，另有 ' + pendingCount + ' 个待确认项可点右侧「填充」确认' : '') +
         (aiCount ? '，其中 ' + aiCount + ' 个由 AI 语义匹配选中（字段上标了"AI 语义匹配"）' : '') +
-        '。红色项需要你手动处理。');
+        '。红色项可手动处理后点「记值」。');
     }).catch(function (err) {
       setHint(err.message, 'err');
     }).then(function () { setBusy(false); });
@@ -283,9 +357,32 @@
 
   function fillOne(id) {
     sendTab('WB_FILL_ONE', { id: id }).then(function (res) {
+      if (res && res.fields) state.fields = res.fields;
       if (res && res.result) {
         state.results[id] = res.result;
         refreshAll();
+        if (res.result.ok) setHint('已填入并记住该字段映射。');
+        else setHint(res.result.reason || '填充未成功', 'warn');
+      }
+    }).catch(function (err) { setHint(err.message, 'err'); });
+  }
+
+  function remapField(id, path) {
+    sendTab('WB_REMAP', { id: id, path: path }).then(function (res) {
+      if (res && res.fields) state.fields = res.fields;
+      delete state.results[id];
+      refreshAll();
+      setHint(path ? '已更新字段映射并记住到当前网站，可点「填充」写入。' : '已取消该字段映射。');
+    }).catch(function (err) { setHint(err.message, 'err'); });
+  }
+
+  function learnValue(id) {
+    sendTab('WB_LEARN_VALUE', { id: id }).then(function (res) {
+      if (res && res.fields) state.fields = res.fields;
+      if (res && res.result) {
+        state.results[id] = res.result;
+        refreshAll();
+        setHint('已记住你的选项选择，下次访问同站将自动选中。');
       }
     }).catch(function (err) { setHint(err.message, 'err'); });
   }
